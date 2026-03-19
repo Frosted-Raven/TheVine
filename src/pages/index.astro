@@ -1,0 +1,3089 @@
+---
+---
+<html lang="en" style="background:#000">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Simon Profile</title>
+    <script is:inline>
+      // Pre-paint: if returning from a page, set background to match that page
+      // so there's no flash during load
+      (function() {
+        var p = new URLSearchParams(window.location.search);
+        var from = p.get('from');
+        if (from === 'about') {
+          document.documentElement.style.background = '#000';
+        } else if (from === 'blue') {
+          document.documentElement.style.background = '#020a1a';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="vine-world">
+      <canvas id="vine-canvas"></canvas>
+      <div id="counter">0</div>
+      <div id="season-label">Spring</div>
+    </div>
+    <div id="page-content">
+      <div id="page-inner"></div>
+    </div>
+    <script is:inline>
+      // Pre-paint: if returning from a page, hide vine and show page content placeholder
+      // This runs synchronously before first paint to prevent flash
+      (function() {
+        var p = new URLSearchParams(window.location.search);
+        var from = p.get('from');
+        var dir = parseInt(p.get('dir') || '0');
+        if (from && dir) {
+          var vine = document.getElementById('vine-world');
+          var content = document.getElementById('page-content');
+          if (vine) {
+            vine.style.visibility = 'hidden';
+            vine.style.transform = 'translateX(' + (dir * window.innerWidth * 1.1) + 'px)';
+            vine.style.opacity = '0';
+          }
+          if (content) {
+            content.style.opacity = '1';
+            content.style.pointerEvents = 'all';
+            if (from === 'about') {
+              content.style.background = '#000';
+            } else if (from === 'blue') {
+              content.style.background = '#020a1a';
+            }
+          }
+        }
+      })();
+    </script>
+
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html, body {
+        background: #000;
+        color: #fff;
+        overflow-x: hidden;
+        height: 100%;
+      }
+
+      #vine-world {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+        transition: transform 1.4s cubic-bezier(0.16, 1, 0.3, 1),
+                    opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      #vine-canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        cursor: default;
+      }
+
+      #page-content {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        opacity: 0;
+        transition: transform 1.4s cubic-bezier(0.16, 1, 0.3, 1),
+                    opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      #page-content.active {
+        pointer-events: all;
+        opacity: 1;
+      }
+
+      #page-inner {
+        text-align: center;
+        font-family: 'Courier New', monospace;
+      }
+
+      #counter {
+        position: absolute;
+        right: 60px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-family: 'Courier New', monospace;
+        font-size: 48px;
+        font-weight: bold;
+        color: #fff;
+        z-index: 2;
+        transition: text-shadow 1s ease;
+      }
+
+      #season-label {
+        position: absolute;
+        right: 60px;
+        top: calc(50% + 40px);
+        transform: translateY(-50%);
+        font-family: 'Courier New', monospace;
+        font-size: 16px;
+        letter-spacing: 3px;
+        text-transform: uppercase;
+        color: #aaa;
+        z-index: 2;
+        transition: color 1s ease;
+      }
+    </style>
+
+    <script>
+      const canvas = document.getElementById('vine-canvas') as HTMLCanvasElement;
+      const ctx = canvas.getContext('2d')!;
+      const counterEl = document.getElementById('counter')!;
+      const seasonLabel = document.getElementById('season-label')!;
+      const vineWorld = document.getElementById('vine-world')!;
+      const pageContent = document.getElementById('page-content')!;
+      const pageInner = document.getElementById('page-inner')!;
+
+      let totalScroll = 0;
+      let mouseX = -1;
+      let mouseY = -1;
+      let isTransitioning = false;
+      let scrollSpeed = 0;
+      let lastScrollY = 0;
+      let smoothScrollSpeed = 0; // smoothed for visual effects
+
+      // Clickable special leaves — placed at specific world segment indices
+      const specialLeafSpacing = 80;
+      interface PageLink {
+        label: string;
+        url: string;
+        color: string;
+        glowColor: string;
+        bg: string;
+        contentHTML: string;
+      }
+      const pageLinks: PageLink[] = [
+        {
+          label: 'About Me', url: '/about', color: '#a5d6a7', glowColor: 'rgba(100, 255, 100, 0.6)',
+          bg: '#000',
+          contentHTML: `
+            <div style="position:fixed;top:30px;left:40px;color:#81c784;font-family:'Courier New',monospace;font-size:14px;letter-spacing:2px;text-transform:uppercase">Back to the vine</div>
+            <p style="font-size:18px;letter-spacing:6px;text-transform:uppercase;color:#666;margin:0 0 30px 0;font-weight:normal">About Me</p>
+            <p style="font-size:72px;font-weight:bold;color:#fff;margin:0;text-shadow:0 0 30px rgba(100,255,100,0.3)">Simon</p>`,
+        },
+        {
+          label: 'Blue', url: '/blue', color: '#64b5f6', glowColor: 'rgba(100, 150, 255, 0.6)',
+          bg: '#020a1a',
+          contentHTML: `
+            <div style="position:fixed;top:30px;left:40px;color:#64b5f6;font-family:'Courier New',monospace;font-size:14px;letter-spacing:2px;text-transform:uppercase">Back to the vine</div>
+            <p style="font-size:72px;font-weight:bold;color:#1565c0;text-shadow:0 0 40px rgba(21,101,192,0.5);margin:0 0 30px 0">Blue</p>
+            <p style="font-size:24px;color:#90caf9;letter-spacing:4px;margin:0">I like Picasso</p>`,
+        },
+      ];
+
+      // Track clickable leaf bounding areas for hit detection
+      interface ClickableLeaf {
+        cx: number;
+        cy: number;
+        radius: number;
+        side: number; // 1 = right of vine, -1 = left of vine
+        page: PageLink;
+      }
+      let clickableLeaves: ClickableLeaf[] = [];
+
+      function isSpecialLeaf(worldIndex: number): PageLink | null {
+        if (worldIndex < 30) return null;
+        const offset = worldIndex - 30;
+        if (offset % specialLeafSpacing !== 0) return null;
+        const linkIdx = Math.floor(offset / specialLeafSpacing) % pageLinks.length;
+        return pageLinks[linkIdx];
+      }
+
+      function navigateTo(page: PageLink, side: number) {
+        if (isTransitioning) return;
+        isTransitioning = true;
+
+        // Slide in the direction the leaf branches from the vine
+        const dir = side; // 1 = right, -1 = left
+
+        const slideDist = canvas.width * 1.1;
+
+        // Populate page content and set background
+        pageInner.innerHTML = page.contentHTML;
+        pageContent.style.background = page.bg;
+
+        // Page content starts off-screen on the opposite side
+        pageContent.style.transition = 'none';
+        pageContent.style.transform = `translateX(${-dir * slideDist}px)`;
+        pageContent.style.opacity = '1';
+        pageContent.offsetHeight; // force reflow
+
+        // Animate: vine slides toward the leaf, content slides in from opposite
+        pageContent.style.transition = 'transform 1.4s cubic-bezier(0.16, 1, 0.3, 1)';
+        vineWorld.style.transform = `translateX(${dir * slideDist}px)`;
+        vineWorld.style.opacity = '0';
+        pageContent.style.transform = 'translateX(0)';
+        pageContent.classList.add('active');
+
+        // Pass direction so destination page knows which way to slide back
+        setTimeout(() => {
+          // Set html background to match destination before navigating to prevent flash
+          document.documentElement.style.background = page.bg;
+          window.location.href = `${page.url}?dir=${dir}`;
+        }, 1450);
+      }
+
+      function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      document.body.style.height = '100000px';
+
+      function extendPage() {
+        const scrollBottom = window.scrollY + window.innerHeight;
+        const currentHeight = parseInt(document.body.style.height);
+        if (scrollBottom > currentHeight - 2000) {
+          document.body.style.height = (currentHeight + 10000) + 'px';
+        }
+      }
+
+      // Season definitions
+      interface Season {
+        name: string;
+        bg: string;
+        vineColor: string;
+        leafColors: string[];
+        flowerColors: string[];
+        hasFlowers: boolean;
+        hasSnow: boolean;
+        hasFallingLeaves: boolean;
+        leafSize: number;
+        leafDensity: number;
+        glowColor: string;
+      }
+
+      const seasons: Season[] = [
+        {
+          name: 'Spring',
+          bg: '#050a05',
+          vineColor: '#2d6b1e',
+          leafColors: ['#4caf50', '#66bb6a', '#81c784', '#a5d6a7'],
+          flowerColors: ['#f48fb1', '#f06292', '#ec407a', '#ce93d8', '#ba68c8', '#fff176'],
+          hasFlowers: true,
+          hasSnow: false,
+          hasFallingLeaves: false,
+          leafSize: 1.0,
+          leafDensity: 0.7,
+          glowColor: 'rgba(100, 255, 100, 0.4)',
+        },
+        {
+          name: 'Summer',
+          bg: '#030803',
+          vineColor: '#1b5e20',
+          leafColors: ['#2e7d32', '#388e3c', '#43a047', '#4caf50'],
+          flowerColors: ['#ffeb3b', '#ff9800', '#ff5722'],
+          hasFlowers: true,
+          hasSnow: false,
+          hasFallingLeaves: false,
+          leafSize: 1.3,
+          leafDensity: 1.0,
+          glowColor: 'rgba(50, 200, 50, 0.3)',
+        },
+        {
+          name: 'Autumn',
+          bg: '#0a0500',
+          vineColor: '#5d4037',
+          leafColors: ['#e65100', '#f57f17', '#ff6f00', '#d84315', '#bf360c', '#ffab00'],
+          flowerColors: [],
+          hasFlowers: false,
+          hasSnow: false,
+          hasFallingLeaves: true,
+          leafSize: 1.1,
+          leafDensity: 0.6,
+          glowColor: 'rgba(255, 150, 50, 0.3)',
+        },
+        {
+          name: 'Winter',
+          bg: '#020208',
+          vineColor: '#4e342e',
+          leafColors: ['#795548', '#6d4c41', '#5d4037'],
+          flowerColors: [],
+          hasFlowers: false,
+          hasSnow: true,
+          hasFallingLeaves: false,
+          leafSize: 0.4,
+          leafDensity: 0.2,
+          glowColor: 'rgba(150, 200, 255, 0.3)',
+        },
+      ];
+
+      const seasonCycleLength = 3000; // pixels of scroll per season
+
+      function getSeason(scroll: number): { current: Season; next: Season; blend: number } {
+        const totalCycle = seasonCycleLength * 4;
+        const pos = (scroll % totalCycle + totalCycle) % totalCycle;
+        const idx = Math.floor(pos / seasonCycleLength);
+        const blend = (pos % seasonCycleLength) / seasonCycleLength;
+        return {
+          current: seasons[idx],
+          next: seasons[(idx + 1) % 4],
+          blend,
+        };
+      }
+
+      function lerpColor(a: string, b: string, t: number): string {
+        const parse = (c: string) => {
+          const n = parseInt(c.slice(1), 16);
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        };
+        const ca = parse(a);
+        const cb = parse(b);
+        const r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
+        const g = Math.round(ca[1] + (cb[1] - ca[1]) * t);
+        const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
+        return `rgb(${r},${g},${bl})`;
+      }
+
+      function pickFromArray(arr: string[], seed: number): string {
+        return arr[Math.abs(Math.floor(seed)) % arr.length];
+      }
+
+      // Seeded random for consistent leaf/flower placement
+      function seededRandom(seed: number): number {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      // Falling leaf particles
+      interface FallingLeaf {
+        x: number;
+        y: number;
+        vx: number;
+        vy: number;
+        rot: number;
+        rotSpeed: number;
+        size: number;
+        color: string;
+        life: number;
+      }
+
+      const fallingLeaves: FallingLeaf[] = [];
+      let lastFallingLeafSpawn = 0;
+
+      // Snow particles
+      interface Snowflake {
+        x: number;
+        y: number;
+        vx: number;
+        vy: number;
+        size: number;
+        opacity: number;
+        rot: number;
+        rotSpeed: number;
+        type: number; // 0 = round, 1 = crystal, 2 = tiny cluster
+        drift: number; // unique drift phase
+        wobbleAmp: number;
+        depth: number; // 0-1, affects size/opacity/speed for parallax
+      }
+
+      const snowflakes: Snowflake[] = [];
+      let lastSnowSpawn = 0;
+
+      function spawnFallingLeaves(season: Season, blend: number) {
+        if (!season.hasFallingLeaves && blend < 0.7) return;
+        const now = performance.now();
+        if (now - lastFallingLeafSpawn < 150) return;
+        lastFallingLeafSpawn = now;
+        if (fallingLeaves.length > 30) return;
+
+        const centerX = canvas.width / 2;
+        fallingLeaves.push({
+          x: centerX + (Math.random() - 0.5) * 200,
+          y: -20,
+          vx: (Math.random() - 0.5) * 2,
+          vy: Math.random() * 1.5 + 0.5,
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 0.05,
+          size: Math.random() * 8 + 5,
+          color: pickFromArray(season.leafColors, Math.random() * 100),
+          life: 1,
+        });
+      }
+
+      function spawnSnow() {
+        const now = performance.now();
+        if (now - lastSnowSpawn < 80) return;
+        lastSnowSpawn = now;
+        if (snowflakes.length > 80) return; // cap particle count
+
+        for (let i = 0; i < 2; i++) {
+          const depth = Math.random(); // 0 = far background, 1 = foreground
+          const depthScale = 0.4 + depth * 0.6;
+          snowflakes.push({
+            x: Math.random() * canvas.width,
+            y: -10 - Math.random() * 30,
+            vx: (Math.random() - 0.5) * 0.3,
+            vy: (Math.random() * 0.8 + 0.3) * depthScale,
+            size: (Math.random() * 3 + 0.8) * depthScale,
+            opacity: (Math.random() * 0.4 + 0.3) * depthScale + 0.2,
+            rot: Math.random() * Math.PI * 2,
+            rotSpeed: (Math.random() - 0.5) * 0.02,
+            type: Math.floor(Math.random() * 3),
+            drift: Math.random() * Math.PI * 2,
+            wobbleAmp: Math.random() * 1.5 + 0.5,
+            depth,
+          });
+        }
+      }
+
+      function updateParticles() {
+        // Falling leaves — wind blows them sideways
+        const windPush = smoothScrollSpeed * 0.15;
+        for (let i = fallingLeaves.length - 1; i >= 0; i--) {
+          const l = fallingLeaves[i];
+          l.x += l.vx + Math.sin(performance.now() * 0.002 + i) * 0.5 + windPush;
+          l.y += l.vy;
+          l.rot += l.rotSpeed + windPush * 0.02;
+          l.life -= 0.002;
+          if (l.y > canvas.height + 20 || l.life <= 0) {
+            fallingLeaves.splice(i, 1);
+          }
+        }
+
+        // Snowflakes — realistic drifting with wobble
+        const now = performance.now();
+        for (let i = snowflakes.length - 1; i >= 0; i--) {
+          const s = snowflakes[i];
+          // Gentle horizontal wobble unique to each flake, plus wind
+          s.x += s.vx + Math.sin(now * 0.0008 + s.drift) * s.wobbleAmp
+               + Math.sin(now * 0.002 + s.drift * 3) * s.wobbleAmp * 0.3
+               + windPush * 0.5;
+          // Slight vertical speed variation (gusts)
+          s.y += s.vy + Math.sin(now * 0.0005 + s.drift * 2) * 0.15;
+          s.rot += s.rotSpeed;
+          // Gradually slow down horizontal drift as flakes near bottom
+          s.vx *= 0.9995;
+          if (s.y > canvas.height + 10) {
+            snowflakes.splice(i, 1);
+          }
+        }
+      }
+
+      function drawFallingLeaves() {
+        for (const l of fallingLeaves) {
+          ctx.save();
+          ctx.translate(l.x, l.y);
+          ctx.rotate(l.rot);
+          ctx.globalAlpha = l.life;
+          ctx.fillStyle = l.color;
+          // Leaf shape
+          ctx.beginPath();
+          ctx.ellipse(0, 0, l.size, l.size * 0.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Leaf vein
+          ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+          ctx.lineWidth = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(-l.size, 0);
+          ctx.lineTo(l.size, 0);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.restore();
+        }
+      }
+
+      // Pre-cache crystal arm geometry (cos/sin for 6 arms)
+      const crystalArms: { cos: number; sin: number; bcos1: number; bsin1: number; bcos2: number; bsin2: number }[] = [];
+      for (let a = 0; a < 6; a++) {
+        const aAngle = (a / 6) * Math.PI * 2;
+        crystalArms.push({
+          cos: Math.cos(aAngle), sin: Math.sin(aAngle),
+          bcos1: Math.cos(aAngle + 0.5), bsin1: Math.sin(aAngle + 0.5),
+          bcos2: Math.cos(aAngle - 0.5), bsin2: Math.sin(aAngle - 0.5),
+        });
+      }
+
+      function drawSnowflakes() {
+        // Batch type-0 (soft round) snowflakes — just circles, no gradients
+        ctx.fillStyle = 'rgba(230,240,255,0.7)';
+        for (const s of snowflakes) {
+          if (s.type !== 0) continue;
+          ctx.globalAlpha = s.opacity;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.size * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+          // Brighter center dot
+          ctx.globalAlpha = s.opacity * 0.9;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.size * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(230,240,255,0.7)';
+        }
+
+        // Batch type-1 (crystal) snowflakes
+        for (const s of snowflakes) {
+          if (s.type !== 1) continue;
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rot);
+          ctx.globalAlpha = s.opacity;
+          ctx.strokeStyle = `rgba(255,255,255,${s.opacity})`;
+          ctx.lineWidth = Math.max(0.3, s.size * 0.2);
+          const armLen = s.size * 1.2;
+          const hasBranch = s.size > 1.5;
+          // Draw all 6 arms in one path
+          ctx.beginPath();
+          for (let a = 0; a < 6; a++) {
+            const arm = crystalArms[a];
+            ctx.moveTo(0, 0);
+            ctx.lineTo(arm.cos * armLen, arm.sin * armLen);
+            if (hasBranch) {
+              const bx = arm.cos * armLen * 0.55;
+              const by = arm.sin * armLen * 0.55;
+              const bLen = armLen * 0.35;
+              ctx.moveTo(bx, by);
+              ctx.lineTo(bx + arm.bcos1 * bLen, by + arm.bsin1 * bLen);
+              ctx.moveTo(bx, by);
+              ctx.lineTo(bx + arm.bcos2 * bLen, by + arm.bsin2 * bLen);
+            }
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Batch type-2 (cluster) snowflakes
+        ctx.fillStyle = 'rgba(240,245,255,0.6)';
+        for (const s of snowflakes) {
+          if (s.type !== 2) continue;
+          ctx.globalAlpha = s.opacity * 0.7;
+          const dots = 2 + Math.floor(s.drift * 2) % 2;
+          for (let d = 0; d < dots; d++) {
+            const dx = s.x + (d - dots / 2) * s.size * 0.6;
+            const dy = s.y + (d % 2 === 0 ? -1 : 1) * s.size * 0.3;
+            ctx.beginPath();
+            ctx.arc(dx, dy, s.size * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.globalAlpha = 1;
+      }
+
+      function drawVine() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Use viewport center position for UI elements
+        const viewCenterY = totalScroll + canvas.height / 2;
+        const { current, next, blend } = getSeason(viewCenterY);
+
+        // Background tint
+        const bgColor = lerpColor(current.bg, next.bg, blend);
+        document.body.style.backgroundColor = bgColor;
+
+        // Smooth the scroll speed for visual effects
+        smoothScrollSpeed += (scrollSpeed - smoothScrollSpeed) * 0.1;
+        scrollSpeed *= 0.9; // decay between scroll events
+        const wind = Math.min(1, smoothScrollSpeed / 30); // 0 = still, 1 = fast scroll
+
+        // === Starfield — Patricia and Ned's sky ===
+        const starCount = 60;
+        const starTime = performance.now();
+        for (let s = 0; s < starCount; s++) {
+          // Stars are fixed in screen space — they don't scroll
+          const sx = seededRandom(s * 997 + 1) * canvas.width;
+          const sy = seededRandom(s * 881 + 2) * canvas.height;
+          const starSize = 0.5 + seededRandom(s * 773 + 3) * 1.5;
+
+          // Twinkling — each star has its own phase and speed
+          const twinkleSpeed = 0.001 + seededRandom(s * 661 + 4) * 0.003;
+          const twinkle = Math.sin(starTime * twinkleSpeed + s * 7.3) * 0.5 + 0.5;
+          const starAlpha = (0.15 + twinkle * 0.35) * (1 - wind * 0.5); // dimmer when scrolling fast
+
+          ctx.globalAlpha = starAlpha;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(sx, sy, starSize, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Larger stars get a subtle cross-shaped glint
+          if (starSize > 1.3 && twinkle > 0.7) {
+            ctx.globalAlpha = starAlpha * 0.3;
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 0.3;
+            const glintLen = starSize * 2.5;
+            ctx.beginPath();
+            ctx.moveTo(sx - glintLen, sy);
+            ctx.lineTo(sx + glintLen, sy);
+            ctx.moveTo(sx, sy - glintLen);
+            ctx.lineTo(sx, sy + glintLen);
+            ctx.stroke();
+          }
+        }
+
+        // === Shooting stars — rare and delightful ===
+        // A shooting star appears roughly every 20 seconds, lasts about 0.8s
+        const shootingStarCycle = 20000; // ms
+        const shootingStarDuration = 800; // ms
+        const shootingPhase = (starTime % shootingStarCycle) / shootingStarCycle;
+        if (shootingPhase < shootingStarDuration / shootingStarCycle) {
+          const t = shootingPhase / (shootingStarDuration / shootingStarCycle); // 0→1 over duration
+          // Pick a random-ish path across the sky
+          const cycle = Math.floor(starTime / shootingStarCycle);
+          const startX = seededRandom(cycle * 337) * canvas.width * 0.6 + canvas.width * 0.2;
+          const startY = seededRandom(cycle * 443) * canvas.height * 0.3;
+          const shootAngle = 0.3 + seededRandom(cycle * 557) * 0.5;
+          const shootLen = 120 + seededRandom(cycle * 661) * 80;
+
+          const headX = startX + Math.cos(shootAngle) * shootLen * t;
+          const headY = startY + Math.sin(shootAngle) * shootLen * t;
+          const tailLen = 40 + t * 30;
+          const tailX = headX - Math.cos(shootAngle) * tailLen;
+          const tailY = headY - Math.sin(shootAngle) * tailLen;
+
+          // Fade in and out
+          const fadeAlpha = t < 0.15 ? t / 0.15 : t > 0.7 ? (1 - t) / 0.3 : 1;
+          ctx.globalAlpha = fadeAlpha * 0.7;
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(headX, headY);
+          ctx.lineTo(tailX, tailY);
+          ctx.stroke();
+          // Bright head
+          ctx.fillStyle = '#fff';
+          ctx.globalAlpha = fadeAlpha * 0.9;
+          ctx.beginPath();
+          ctx.arc(headX, headY, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Update season label
+        seasonLabel.textContent = blend < 0.5 ? current.name : next.name;
+
+        // Counter glow
+        const glow = blend < 0.5 ? current.glowColor : next.glowColor;
+        counterEl.style.textShadow = `0 0 10px ${glow}, 0 0 20px ${glow}`;
+
+        const centerX = canvas.width / 2;
+        const segSpacing = 12;
+        const padding = 20; // extra segments above/below viewport
+
+        // Calculate which world-space segments are visible
+        const firstSeg = Math.floor((totalScroll - padding * segSpacing) / segSpacing);
+        const lastSeg = Math.ceil((totalScroll + canvas.height + padding * segSpacing) / segSpacing);
+
+        // Layered noise function for organic, chaotic vine movement
+        const time = performance.now() * 0.001; // seconds
+        function vineNoise(seg: number): number {
+          // Multiple overlapping waves at different frequencies and phases
+          let v = 0;
+          v += Math.sin(seg * 0.08 + 1.3) * 80;           // base wave
+          v += Math.sin(seg * 0.032 + 5.7) * 60;           // slow drift
+          v += Math.sin(seg * 0.17 + 2.1) * 25;            // quick jitter
+          v += Math.sin(seg * 0.005 + 0.3) * 120;          // ultra-slow sweep toward edges
+          v += Math.cos(seg * 0.067 + seg * 0.003) * 40;   // evolving wobble
+          // Living breathing — gentle time-based sway, amplified by wind
+          v += Math.sin(time * 0.3 + seg * 0.02) * (8 + smoothScrollSpeed * 0.5);
+          v += Math.sin(time * 0.7 + seg * 0.05) * (4 + smoothScrollSpeed * 0.3);
+          // Occasional dramatic lurch (seeded so it's stable)
+          const lurch = seededRandom(Math.floor(seg / 40) * 97);
+          if (lurch > 0.85) {
+            const lurchPhase = (seg % 40) / 40;
+            v += Math.sin(lurchPhase * Math.PI) * 150 * (lurch - 0.85) * 6.67;
+          }
+          return v;
+        }
+
+        // Variable vine thickness
+        function vineThickness(seg: number): number {
+          let t = 6;
+          t += Math.sin(seg * 0.04 + 0.5) * 2;           // gentle pulse
+          t += Math.sin(seg * 0.13 + 3.1) * 1.5;          // quicker variation
+          // Occasional knots — thicker bulges
+          const knot = seededRandom(seg * 71 + 13);
+          if (knot > 0.92) t += 5;
+          else if (knot > 0.85) t += 3;
+          return Math.max(2, t);
+        }
+
+        // Build vine path points in screen space
+        // Patricia gently reacts to the mouse — she's alive and aware
+        const mouseReactRadius = 120;
+        const mouseReactStrength = 18;
+        const points: { x: number; y: number; worldIndex: number; thickness: number }[] = [];
+        for (let seg = firstSeg; seg <= lastSeg; seg++) {
+          const worldY = seg * segSpacing;
+          const screenY = worldY - totalScroll;
+          let x = centerX + vineNoise(seg);
+
+          // Vine subtly bends away from the cursor
+          if (mouseX > 0 && mouseY > 0) {
+            const dx = x - mouseX;
+            const dy = screenY - mouseY;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < mouseReactRadius && dist > 1) {
+              const push = (1 - dist / mouseReactRadius) * mouseReactStrength;
+              x += (dx / dist) * push;
+            }
+          }
+
+          const thickness = vineThickness(seg);
+          points.push({ x, y: screenY, worldIndex: seg, thickness });
+        }
+
+        // Patricia's aura — a soft seasonal glow emanating from the vine
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 2; i < points.length - 1; i += 3) {
+          const p = points[i];
+          const segWorldY = p.worldIndex * segSpacing;
+          const { current: sc, next: sn, blend: sb } = getSeason(segWorldY);
+          const auraColor = sb < 0.5 ? sc.glowColor : sn.glowColor;
+          const auraPulse = 0.04 + Math.sin(time * 0.5 + p.worldIndex * 0.03) * 0.02;
+          ctx.globalAlpha = auraPulse;
+          ctx.fillStyle = auraColor;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 25 + p.thickness, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Draw main vine stem with per-segment color and variable thickness
+        for (let i = 1; i < points.length; i++) {
+          const prev = points[i - 1];
+          const curr = points[i];
+          const segWorldY = curr.worldIndex * segSpacing;
+          const { current: sc, next: sn, blend: sb } = getSeason(segWorldY);
+          ctx.strokeStyle = lerpColor(sc.vineColor, sn.vineColor, sb);
+          ctx.lineWidth = (prev.thickness + curr.thickness) / 2;
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y);
+          const cpx = (prev.x + curr.x) / 2;
+          const cpy = (prev.y + curr.y) / 2;
+          ctx.quadraticCurveTo(prev.x, prev.y, cpx, cpy);
+          ctx.stroke();
+        }
+
+        // Draw thinner highlight on vine
+        for (let i = 1; i < points.length; i++) {
+          const prev = points[i - 1];
+          const curr = points[i];
+          const segWorldY = curr.worldIndex * segSpacing;
+          const { current: sc, next: sn, blend: sb } = getSeason(segWorldY);
+          ctx.strokeStyle = lerpColor(lerpColor(sc.vineColor, sn.vineColor, sb), '#ffffff', 0.15);
+          ctx.lineWidth = Math.max(1, (prev.thickness + curr.thickness) / 2 * 0.3);
+          ctx.beginPath();
+          ctx.moveTo(prev.x - 1, prev.y);
+          const cpx = (prev.x + curr.x) / 2 - 1;
+          const cpy = (prev.y + curr.y) / 2;
+          ctx.quadraticCurveTo(prev.x - 1, prev.y, cpx, cpy);
+          ctx.stroke();
+        }
+
+        // Draw leaves and decorations along the vine
+        for (let i = 2; i < points.length - 2; i++) {
+          const wi = points[i].worldIndex; // use world index for stable seeding
+
+          // Per-segment season
+          const segWorldY = wi * segSpacing;
+          const { current: segCurrent, next: segNext, blend: segBlend } = getSeason(segWorldY);
+          let segLeafDensity = segCurrent.leafDensity + (segNext.leafDensity - segCurrent.leafDensity) * segBlend;
+
+          // Patricia grows more lush near Ned's territory — she reaches toward her friend
+          const nedFC = seasonCycleLength * 4;
+          const nearestNedCycle = Math.round(segWorldY / nedFC);
+          if (nearestNedCycle % 3 === 1 && nearestNedCycle > 0) {
+            const nedCenter = nearestNedCycle * nedFC + seasonCycleLength * 2.5;
+            const distToNed = Math.abs(segWorldY - nedCenter);
+            if (distToNed < seasonCycleLength) {
+              const nearness = 1 - distToNed / seasonCycleLength;
+              segLeafDensity = Math.min(1, segLeafDensity + nearness * 0.3);
+            }
+          }
+
+          const rng = seededRandom(wi * 7 + 3);
+          if (rng > segLeafDensity) continue;
+
+          const p = points[i];
+          const pNext = points[Math.min(i + 1, points.length - 1)];
+          const angle = Math.atan2(pNext.y - p.y, pNext.x - p.x);
+
+          // Alternate leaf side with more variation
+          const side = seededRandom(wi * 13) > 0.5 ? 1 : -1;
+          const angleJitter = (seededRandom(wi * 17) - 0.5) * 0.8;
+          const leafAngle = angle + side * (Math.PI / 2.5 + seededRandom(wi * 19) * 0.3) + angleJitter;
+          const branchLen = 18 + seededRandom(wi * 23) * 30;
+
+          // Draw curved branch instead of straight line
+          const bx = p.x + Math.cos(leafAngle) * branchLen;
+          const by = p.y + Math.sin(leafAngle) * branchLen;
+          const branchCurve = (seededRandom(wi * 29) - 0.5) * 20;
+          const bcpx = (p.x + bx) / 2 + Math.cos(leafAngle + Math.PI / 2) * branchCurve;
+          const bcpy = (p.y + by) / 2 + Math.sin(leafAngle + Math.PI / 2) * branchCurve;
+
+          const segVineColor = lerpColor(segCurrent.vineColor, segNext.vineColor, segBlend);
+          ctx.strokeStyle = segVineColor;
+          ctx.lineWidth = 1.5 + seededRandom(wi * 33) * 1.5;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.quadraticCurveTo(bcpx, bcpy, bx, by);
+          ctx.stroke();
+
+          const segLeafSize = segCurrent.leafSize + (segNext.leafSize - segCurrent.leafSize) * segBlend;
+
+          // Leaf color
+          const segLeafColors = segCurrent.leafColors;
+          const segNextLeafColors = segNext.leafColors;
+          const leafColorIdx = Math.abs(Math.floor(seededRandom(wi * 31) * 100));
+          const leafCol1 = segLeafColors[leafColorIdx % segLeafColors.length];
+          const leafCol2 = segNextLeafColors[leafColorIdx % segNextLeafColors.length];
+          const leafColor = lerpColor(leafCol1, leafCol2, segBlend);
+
+          const lSize = (8 + seededRandom(wi * 37) * 12) * segLeafSize;
+          const leafType = Math.floor(seededRandom(wi * 41) * 4); // 4 leaf shape types
+          const now = performance.now();
+          const windBoost = 1 + wind * 2.5; // leaves flutter more in wind
+          const sway = (Math.sin(now * 0.002 + wi) * 0.12 + Math.sin(now * 0.0007 + wi * 0.3) * 0.06) * windBoost;
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(leafAngle + sway);
+          ctx.fillStyle = leafColor;
+
+          if (leafType === 0) {
+            // Classic elliptical leaf
+            ctx.beginPath();
+            ctx.ellipse(0, 0, lSize, lSize * 0.45, 0, 0, Math.PI * 2);
+            ctx.fill();
+            // Pointed tip
+            ctx.beginPath();
+            ctx.moveTo(lSize * 0.8, 0);
+            ctx.lineTo(lSize * 1.4, -lSize * 0.1);
+            ctx.lineTo(lSize * 1.4, lSize * 0.1);
+            ctx.closePath();
+            ctx.fill();
+          } else if (leafType === 1) {
+            // Multi-lobed leaf (like an oak or maple)
+            const lobes = 3 + Math.floor(seededRandom(wi * 43) * 3);
+            ctx.beginPath();
+            for (let lb = 0; lb <= lobes * 2; lb++) {
+              const t = lb / (lobes * 2);
+              const ang = (t - 0.5) * Math.PI * 0.9;
+              const isLobe = lb % 2 === 0;
+              const r = lSize * (isLobe ? 1.0 : 0.55);
+              const lx = Math.cos(ang) * r;
+              const ly = Math.sin(ang) * r * 0.6;
+              if (lb === 0) ctx.moveTo(lx, ly);
+              else ctx.lineTo(lx, ly);
+            }
+            ctx.closePath();
+            ctx.fill();
+          } else if (leafType === 2) {
+            // Round, fat leaf
+            ctx.beginPath();
+            ctx.ellipse(0, 0, lSize * 0.7, lSize * 0.65, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Elongated, willow-like leaf
+            ctx.beginPath();
+            ctx.ellipse(0, 0, lSize * 1.3, lSize * 0.25, 0, 0, Math.PI * 2);
+            ctx.fill();
+            // Long pointed tip
+            ctx.beginPath();
+            ctx.moveTo(lSize * 1.1, 0);
+            ctx.lineTo(lSize * 1.8, -lSize * 0.05);
+            ctx.lineTo(lSize * 1.8, lSize * 0.05);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Leaf vein
+          ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(-lSize * 0.8, 0);
+          ctx.lineTo(lSize * 1.1, 0);
+          ctx.stroke();
+          // Side veins for larger leaves
+          if (lSize > 10) {
+            const veins = 2 + Math.floor(seededRandom(wi * 45) * 3);
+            for (let v = 0; v < veins; v++) {
+              const vx = -lSize * 0.3 + v * lSize * 0.4;
+              ctx.beginPath();
+              ctx.moveTo(vx, 0);
+              ctx.lineTo(vx + lSize * 0.2, -lSize * 0.25);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(vx, 0);
+              ctx.lineTo(vx + lSize * 0.2, lSize * 0.25);
+              ctx.stroke();
+            }
+          }
+
+          ctx.restore();
+
+          // Sub-branches: some leaves spawn a secondary smaller branch
+          if (seededRandom(wi * 47) > 0.7 && branchLen > 20) {
+            const subAngle = leafAngle + (seededRandom(wi * 51) - 0.5) * 1.2;
+            const subLen = branchLen * 0.5;
+            const sbx = bx + Math.cos(subAngle) * subLen;
+            const sby = by + Math.sin(subAngle) * subLen;
+
+            ctx.strokeStyle = lerpColor(segVineColor, leafColor, 0.3);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(sbx, sby);
+            ctx.stroke();
+
+            // Tiny leaf at sub-branch end
+            const subSize = lSize * 0.5;
+            ctx.save();
+            ctx.translate(sbx, sby);
+            ctx.rotate(subAngle + sway * 1.5);
+            ctx.fillStyle = leafColor;
+            ctx.globalAlpha = 0.8;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, subSize, subSize * 0.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.restore();
+          }
+
+          // Draw flowers in spring/summer
+          const segHasFlowers = segCurrent.hasFlowers || (segNext.hasFlowers && segBlend > 0.5);
+          if (segHasFlowers && seededRandom(wi * 53) > 0.55) {
+            const flowerColors = segCurrent.hasFlowers ? segCurrent.flowerColors : segNext.flowerColors;
+            if (flowerColors.length > 0) {
+              const fColor = flowerColors[Math.abs(Math.floor(seededRandom(wi * 57) * 100)) % flowerColors.length];
+              const fx = bx + Math.cos(leafAngle) * lSize * 0.5;
+              const fy = by + Math.sin(leafAngle) * lSize * 0.5;
+              const fSize = 3 + seededRandom(wi * 59) * 5;
+              const petals = 4 + Math.floor(seededRandom(wi * 61) * 4);
+
+              ctx.save();
+              ctx.translate(fx, fy);
+              for (let pt = 0; pt < petals; pt++) {
+                const pAngle = (pt / petals) * Math.PI * 2 + now * 0.0005;
+                ctx.fillStyle = fColor;
+                ctx.globalAlpha = 0.85;
+                ctx.beginPath();
+                ctx.ellipse(
+                  Math.cos(pAngle) * fSize,
+                  Math.sin(pAngle) * fSize,
+                  fSize * 0.7,
+                  fSize * 0.4,
+                  pAngle,
+                  0,
+                  Math.PI * 2
+                );
+                ctx.fill();
+              }
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = '#fff59d';
+              ctx.beginPath();
+              ctx.arc(0, 0, fSize * 0.4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+
+          // Wild curly tendrils — more frequent and dramatic
+          if (seededRandom(wi * 63) > 0.55) {
+            const tSide = seededRandom(wi * 65) > 0.5 ? 1 : -1;
+            const tAngle = angle + tSide * (Math.PI / 3 + seededRandom(wi * 67) * 0.5);
+            ctx.strokeStyle = lerpColor(segVineColor, '#88aa66', 0.5);
+            ctx.lineWidth = 1 + seededRandom(wi * 69) * 1;
+            ctx.beginPath();
+            const tLen = 25 + seededRandom(wi * 71) * 35;
+            const spiralTurns = 1.5 + seededRandom(wi * 73) * 2.5;
+            ctx.moveTo(p.x, p.y);
+            const steps = 18;
+            for (let s = 1; s <= steps; s++) {
+              const st = s / steps;
+              const spiralR = tLen * st;
+              const spiralAngle = tAngle + st * Math.PI * spiralTurns * tSide;
+              const wobble = Math.sin(st * 8 + wi) * 3;
+              ctx.lineTo(
+                p.x + Math.cos(spiralAngle) * spiralR * 0.5 + wobble,
+                p.y + Math.sin(spiralAngle) * spiralR * 0.5 - spiralR * 0.3
+              );
+            }
+            ctx.stroke();
+
+            // Some tendrils get a tiny curl at the end
+            if (seededRandom(wi * 75) > 0.6) {
+              const lastSt = 1;
+              const endR = tLen;
+              const endAngle = tAngle + Math.PI * spiralTurns * tSide;
+              const ex = p.x + Math.cos(endAngle) * endR * 0.5;
+              const ey = p.y + Math.sin(endAngle) * endR * 0.5 - endR * 0.3;
+              ctx.beginPath();
+              ctx.arc(ex, ey, 4, 0, Math.PI * 1.5 * tSide);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // === Patricia's seasonal friends ===
+        for (let i = 4; i < points.length - 4; i++) {
+          const wi = points[i].worldIndex;
+          const charSeed = seededRandom(wi * 101 + 7);
+          if (charSeed > 0.04) continue; // sparse — roughly 1 in 25 segments
+
+          const p = points[i];
+          const pNext = points[Math.min(i + 1, points.length - 1)];
+          const vineAngle = Math.atan2(pNext.y - p.y, pNext.x - p.x);
+          const segWorldY = wi * segSpacing;
+          const { current: charSeason, next: charNextSeason, blend: charBlend } = getSeason(segWorldY);
+          const seasonName = charBlend < 0.5 ? charSeason.name : charNextSeason.name;
+          const charSide = seededRandom(wi * 103) > 0.5 ? 1 : -1;
+          const charDist = 30 + seededRandom(wi * 107) * 40;
+          const charAngle = vineAngle + charSide * (Math.PI / 2);
+          const cx = p.x + Math.cos(charAngle) * charDist;
+          const cy = p.y + Math.sin(charAngle) * charDist;
+          const now = performance.now();
+          const charType = Math.floor(seededRandom(wi * 109) * 3); // 3 types per season
+
+          ctx.save();
+          ctx.translate(cx, cy);
+
+          // Grounded characters face toward Patricia (the vine)
+          // charSide: 1 = right of vine, -1 = left of vine
+          // If on the right, face left (scale -1, 1). If on the left, face right (default).
+          const facingVine = charSide === 1 ? -1 : 1;
+
+          if (seasonName === 'Spring') {
+            if (charType === 0) {
+              // === Butterfly — wings that open and close ===
+              const wingPhase = Math.sin(now * 0.006 + wi) * 0.5 + 0.5; // 0-1
+              const wingColors = ['#f48fb1', '#ce93d8', '#fff176', '#80cbc4'];
+              const wCol = wingColors[Math.floor(seededRandom(wi * 111) * wingColors.length)];
+              const wSize = 8 + seededRandom(wi * 113) * 5;
+              const flutter = Math.sin(now * 0.003 + wi * 2) * 3;
+              ctx.translate(flutter, Math.sin(now * 0.004 + wi) * 2);
+
+              // Wings — scaled horizontally by wingPhase for flapping
+              ctx.save();
+              ctx.scale(wingPhase * 0.8 + 0.2, 1);
+              ctx.fillStyle = wCol;
+              ctx.globalAlpha = 0.8;
+              // Left upper wing
+              ctx.beginPath();
+              ctx.ellipse(-wSize * 0.5, -wSize * 0.3, wSize * 0.7, wSize * 0.5, -0.3, 0, Math.PI * 2);
+              ctx.fill();
+              // Left lower wing
+              ctx.beginPath();
+              ctx.ellipse(-wSize * 0.4, wSize * 0.2, wSize * 0.5, wSize * 0.35, -0.2, 0, Math.PI * 2);
+              ctx.fill();
+              // Right upper wing
+              ctx.beginPath();
+              ctx.ellipse(wSize * 0.5, -wSize * 0.3, wSize * 0.7, wSize * 0.5, 0.3, 0, Math.PI * 2);
+              ctx.fill();
+              // Right lower wing
+              ctx.beginPath();
+              ctx.ellipse(wSize * 0.4, wSize * 0.2, wSize * 0.5, wSize * 0.35, 0.2, 0, Math.PI * 2);
+              ctx.fill();
+              // Wing spots
+              ctx.fillStyle = 'rgba(255,255,255,0.4)';
+              ctx.beginPath();
+              ctx.arc(-wSize * 0.5, -wSize * 0.3, wSize * 0.2, 0, Math.PI * 2);
+              ctx.arc(wSize * 0.5, -wSize * 0.3, wSize * 0.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              // Body
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = '#333';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, 1.5, wSize * 0.45, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Antennae
+              ctx.strokeStyle = '#555';
+              ctx.lineWidth = 0.7;
+              ctx.beginPath();
+              ctx.moveTo(0, -wSize * 0.4);
+              ctx.quadraticCurveTo(-3, -wSize * 0.9, -5, -wSize * 0.85);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(0, -wSize * 0.4);
+              ctx.quadraticCurveTo(3, -wSize * 0.9, 5, -wSize * 0.85);
+              ctx.stroke();
+              // Antenna tips
+              ctx.fillStyle = '#555';
+              ctx.beginPath();
+              ctx.arc(-5, -wSize * 0.85, 1, 0, Math.PI * 2);
+              ctx.arc(5, -wSize * 0.85, 1, 0, Math.PI * 2);
+              ctx.fill();
+
+            } else if (charType === 1) {
+              // === Ladybug — sitting on the vine ===
+              ctx.scale(facingVine, 1);
+              const lbSize = 6 + seededRandom(wi * 115) * 3;
+              // Shell
+              ctx.fillStyle = '#e53935';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, lbSize, lbSize * 0.8, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Center line
+              ctx.strokeStyle = '#1a1a1a';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(0, -lbSize * 0.8);
+              ctx.lineTo(0, lbSize * 0.8);
+              ctx.stroke();
+              // Spots
+              ctx.fillStyle = '#1a1a1a';
+              const spots = 3 + Math.floor(seededRandom(wi * 117) * 3);
+              for (let sp = 0; sp < spots; sp++) {
+                const sx = (seededRandom(wi * 119 + sp * 7) - 0.5) * lbSize * 1.2;
+                const sy = (seededRandom(wi * 121 + sp * 11) - 0.5) * lbSize;
+                ctx.beginPath();
+                ctx.arc(sx, sy, lbSize * 0.15 + seededRandom(wi * 123 + sp) * lbSize * 0.1, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // Head
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(0, -lbSize * 0.75, lbSize * 0.35, 0, Math.PI * 2);
+              ctx.fill();
+              // Tiny antennae
+              ctx.strokeStyle = '#333';
+              ctx.lineWidth = 0.6;
+              ctx.beginPath();
+              ctx.moveTo(-1, -lbSize * 0.95);
+              ctx.lineTo(-3, -lbSize * 1.2);
+              ctx.moveTo(1, -lbSize * 0.95);
+              ctx.lineTo(3, -lbSize * 1.2);
+              ctx.stroke();
+              // Legs wiggle
+              const legWiggle = Math.sin(now * 0.004 + wi) * 0.15;
+              ctx.strokeStyle = '#1a1a1a';
+              ctx.lineWidth = 0.8;
+              for (let lg = 0; lg < 3; lg++) {
+                const ly = -lbSize * 0.3 + lg * lbSize * 0.35;
+                ctx.beginPath();
+                ctx.moveTo(-lbSize * 0.7, ly);
+                ctx.lineTo(-lbSize * 1.2, ly + Math.sin(legWiggle + lg) * 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(lbSize * 0.7, ly);
+                ctx.lineTo(lbSize * 1.2, ly + Math.sin(legWiggle + lg + 1) * 2);
+                ctx.stroke();
+              }
+
+            } else {
+              // === Bumblebee — buzzing near the vine ===
+              const bSize = 5 + seededRandom(wi * 125) * 3;
+              const buzz = Math.sin(now * 0.015 + wi) * 2;
+              const hover = Math.sin(now * 0.005 + wi * 1.5) * 4;
+              ctx.translate(buzz, hover);
+              // Wings (translucent)
+              ctx.fillStyle = 'rgba(220,240,255,0.4)';
+              const wingFlap = Math.sin(now * 0.03 + wi) * 0.3 + 0.7;
+              ctx.save();
+              ctx.scale(1, wingFlap);
+              ctx.beginPath();
+              ctx.ellipse(-bSize * 0.5, -bSize * 0.6, bSize * 0.8, bSize * 0.4, -0.4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.beginPath();
+              ctx.ellipse(bSize * 0.5, -bSize * 0.6, bSize * 0.8, bSize * 0.4, 0.4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              // Body — striped
+              ctx.fillStyle = '#fdd835';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, bSize, bSize * 0.65, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Stripes
+              ctx.fillStyle = '#1a1a1a';
+              for (let st = 0; st < 3; st++) {
+                const sx = -bSize * 0.5 + st * bSize * 0.45;
+                ctx.beginPath();
+                ctx.ellipse(sx, 0, bSize * 0.12, bSize * 0.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // Head
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(bSize * 0.85, 0, bSize * 0.3, 0, Math.PI * 2);
+              ctx.fill();
+              // Eyes
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(bSize * 0.95, -bSize * 0.12, 1, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+          } else if (seasonName === 'Summer') {
+            if (charType === 0) {
+              // === Firefly — pulsing golden glow ===
+              const glowPulse = Math.sin(now * 0.004 + wi * 5) * 0.5 + 0.5;
+              const ffSize = 4 + seededRandom(wi * 131) * 2;
+              const drift = Math.sin(now * 0.002 + wi) * 6;
+              ctx.translate(drift, Math.sin(now * 0.003 + wi * 0.7) * 4);
+              // Glow — layered circles instead of gradient
+              ctx.globalAlpha = glowPulse * 0.15;
+              ctx.fillStyle = 'rgba(255,220,50,0.5)';
+              ctx.beginPath();
+              ctx.arc(0, 0, ffSize * 3.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = glowPulse * 0.4;
+              ctx.fillStyle = 'rgba(255,243,100,0.7)';
+              ctx.beginPath();
+              ctx.arc(0, 0, ffSize * 1.8, 0, Math.PI * 2);
+              ctx.fill();
+              // Body
+              ctx.globalAlpha = 0.9;
+              ctx.fillStyle = '#5d4037';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, ffSize, ffSize * 0.5, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Glowing abdomen
+              ctx.fillStyle = `rgba(255,240,80,${0.5 + glowPulse * 0.5})`;
+              ctx.beginPath();
+              ctx.ellipse(-ffSize * 0.4, 0, ffSize * 0.45, ffSize * 0.4, 0, 0, Math.PI * 2);
+              ctx.fill();
+
+            } else if (charType === 1) {
+              // === Dragonfly — long body, 4 shimmering wings ===
+              const dfSize = 7 + seededRandom(wi * 133) * 4;
+              const dfHover = Math.sin(now * 0.006 + wi) * 3;
+              ctx.translate(0, dfHover);
+              const dfAngle = Math.sin(now * 0.002 + wi) * 0.2;
+              ctx.rotate(dfAngle);
+              // 4 Wings
+              ctx.fillStyle = 'rgba(180,220,255,0.35)';
+              ctx.strokeStyle = 'rgba(150,200,255,0.5)';
+              ctx.lineWidth = 0.4;
+              const wingBeat = Math.sin(now * 0.02 + wi) * 0.15;
+              for (const wy of [-1, 1]) {
+                for (const wx of [-0.3, 0.3]) {
+                  ctx.save();
+                  ctx.scale(1, 1 + wingBeat * wy);
+                  ctx.beginPath();
+                  ctx.ellipse(wx * dfSize, wy * dfSize * 0.5, dfSize * 0.9, dfSize * 0.22, wx * 0.3, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.stroke();
+                  ctx.restore();
+                }
+              }
+              // Body — long and slender
+              const bodyColors = ['#0097a7', '#00838f', '#26a69a', '#1565c0'];
+              ctx.fillStyle = bodyColors[Math.floor(seededRandom(wi * 135) * bodyColors.length)];
+              ctx.beginPath();
+              ctx.ellipse(0, 0, dfSize * 1.5, dfSize * 0.12, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Head
+              ctx.beginPath();
+              ctx.arc(dfSize * 1.4, 0, dfSize * 0.2, 0, Math.PI * 2);
+              ctx.fill();
+              // Huge eyes
+              ctx.fillStyle = '#b2ebf2';
+              ctx.beginPath();
+              ctx.arc(dfSize * 1.5, -dfSize * 0.1, dfSize * 0.13, 0, Math.PI * 2);
+              ctx.arc(dfSize * 1.5, dfSize * 0.1, dfSize * 0.13, 0, Math.PI * 2);
+              ctx.fill();
+
+            } else {
+              // === Caterpillar — inching along a branch ===
+              ctx.scale(facingVine, 1);
+              const catSize = 4 + seededRandom(wi * 137) * 2;
+              const segments = 5 + Math.floor(seededRandom(wi * 139) * 3);
+              const inchPhase = now * 0.003 + wi;
+              const catColor = seededRandom(wi * 141) > 0.5 ? '#7cb342' : '#8bc34a';
+              for (let cs = 0; cs < segments; cs++) {
+                const wave = Math.sin(inchPhase + cs * 0.8) * 2;
+                const sx = cs * catSize * 0.8;
+                const sy = wave;
+                ctx.fillStyle = cs % 2 === 0 ? catColor : lerpColor(catColor, '#558b2f', 0.3);
+                ctx.beginPath();
+                ctx.arc(sx, sy, catSize * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // Head (last segment, bigger)
+              const headX = segments * catSize * 0.8;
+              ctx.fillStyle = '#33691e';
+              ctx.beginPath();
+              ctx.arc(headX, 0, catSize * 0.6, 0, Math.PI * 2);
+              ctx.fill();
+              // Eyes
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(headX + catSize * 0.3, -catSize * 0.2, 1.5, 0, Math.PI * 2);
+              ctx.arc(headX + catSize * 0.3, catSize * 0.2, 1.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#000';
+              ctx.beginPath();
+              ctx.arc(headX + catSize * 0.4, -catSize * 0.2, 0.8, 0, Math.PI * 2);
+              ctx.arc(headX + catSize * 0.4, catSize * 0.2, 0.8, 0, Math.PI * 2);
+              ctx.fill();
+              // Antennae
+              ctx.strokeStyle = '#33691e';
+              ctx.lineWidth = 0.7;
+              ctx.beginPath();
+              ctx.moveTo(headX + catSize * 0.4, -catSize * 0.4);
+              ctx.lineTo(headX + catSize * 0.8, -catSize * 0.9);
+              ctx.moveTo(headX + catSize * 0.4, catSize * 0.4);
+              ctx.lineTo(headX + catSize * 0.8, catSize * 0.9);
+              ctx.stroke();
+            }
+
+          } else if (seasonName === 'Autumn') {
+            if (charType === 0) {
+              // === Little Owl — perched, blinking, head tracks mouse ===
+              ctx.scale(facingVine, 1);
+              const owlSize = 9 + seededRandom(wi * 143) * 4;
+              // Blink cycle
+              const blinkCycle = (now * 0.001 + wi * 3) % 4;
+              const eyeOpen = blinkCycle > 0.15 ? 1 : 0.1;
+              // Head tracks mouse
+              const owlToMX = (mouseX - cx) * facingVine;
+              const owlToMY = mouseY - cy;
+              const owlMDist = Math.sqrt(owlToMX * owlToMX + owlToMY * owlToMY);
+              const owlTrack = Math.max(0, 1 - owlMDist / 200);
+              const owlHeadTurn = owlTrack * Math.atan2(owlToMY, owlToMX) * 0.15;
+              // Body
+              ctx.fillStyle = '#795548';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, owlSize * 0.7, owlSize, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Belly
+              ctx.fillStyle = '#d7ccc8';
+              ctx.beginPath();
+              ctx.ellipse(0, owlSize * 0.25, owlSize * 0.45, owlSize * 0.55, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Chest pattern
+              ctx.fillStyle = '#a1887f';
+              for (let cp = 0; cp < 3; cp++) {
+                ctx.beginPath();
+                ctx.arc((cp - 1) * owlSize * 0.2, owlSize * 0.3, owlSize * 0.08, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // Eye rings
+              ctx.fillStyle = '#efebe9';
+              ctx.beginPath();
+              ctx.arc(-owlSize * 0.25, -owlSize * 0.25, owlSize * 0.3, 0, Math.PI * 2);
+              ctx.arc(owlSize * 0.25, -owlSize * 0.25, owlSize * 0.3, 0, Math.PI * 2);
+              ctx.fill();
+              // Eyes
+              ctx.fillStyle = '#ff8f00';
+              ctx.beginPath();
+              ctx.ellipse(-owlSize * 0.25, -owlSize * 0.25, owlSize * 0.17, owlSize * 0.17 * eyeOpen, 0, 0, Math.PI * 2);
+              ctx.ellipse(owlSize * 0.25, -owlSize * 0.25, owlSize * 0.17, owlSize * 0.17 * eyeOpen, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Pupils — track the mouse
+              if (eyeOpen > 0.5) {
+                const pupilShift = owlTrack * owlSize * 0.06;
+                const pupilDx = owlMDist > 1 ? (owlToMX / owlMDist) * pupilShift : 0;
+                const pupilDy = owlMDist > 1 ? (owlToMY / owlMDist) * pupilShift : 0;
+                ctx.fillStyle = '#1a1a1a';
+                ctx.beginPath();
+                ctx.arc(-owlSize * 0.25 + pupilDx, -owlSize * 0.25 + pupilDy, owlSize * 0.09, 0, Math.PI * 2);
+                ctx.arc(owlSize * 0.25 + pupilDx, -owlSize * 0.25 + pupilDy, owlSize * 0.09, 0, Math.PI * 2);
+                ctx.fill();
+                // Eye highlight
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(-owlSize * 0.2 + pupilDx, -owlSize * 0.3 + pupilDy, owlSize * 0.04, 0, Math.PI * 2);
+                ctx.arc(owlSize * 0.3 + pupilDx, -owlSize * 0.3 + pupilDy, owlSize * 0.04, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // Beak
+              ctx.fillStyle = '#f9a825';
+              ctx.beginPath();
+              ctx.moveTo(0, -owlSize * 0.12);
+              ctx.lineTo(-owlSize * 0.08, owlSize * 0.02);
+              ctx.lineTo(owlSize * 0.08, owlSize * 0.02);
+              ctx.closePath();
+              ctx.fill();
+              // Ear tufts
+              ctx.fillStyle = '#5d4037';
+              ctx.beginPath();
+              ctx.moveTo(-owlSize * 0.45, -owlSize * 0.6);
+              ctx.lineTo(-owlSize * 0.55, -owlSize * 1.1);
+              ctx.lineTo(-owlSize * 0.2, -owlSize * 0.7);
+              ctx.closePath();
+              ctx.fill();
+              ctx.beginPath();
+              ctx.moveTo(owlSize * 0.45, -owlSize * 0.6);
+              ctx.lineTo(owlSize * 0.55, -owlSize * 1.1);
+              ctx.lineTo(owlSize * 0.2, -owlSize * 0.7);
+              ctx.closePath();
+              ctx.fill();
+              // Feet
+              ctx.strokeStyle = '#f9a825';
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(-owlSize * 0.2, owlSize * 0.9);
+              ctx.lineTo(-owlSize * 0.35, owlSize * 1.1);
+              ctx.moveTo(-owlSize * 0.2, owlSize * 0.9);
+              ctx.lineTo(-owlSize * 0.1, owlSize * 1.1);
+              ctx.moveTo(owlSize * 0.2, owlSize * 0.9);
+              ctx.lineTo(owlSize * 0.35, owlSize * 1.1);
+              ctx.moveTo(owlSize * 0.2, owlSize * 0.9);
+              ctx.lineTo(owlSize * 0.1, owlSize * 1.1);
+              ctx.stroke();
+
+            } else if (charType === 1) {
+              // === Squirrel — bushy tail, holding an acorn ===
+              ctx.scale(facingVine, 1);
+              const sqSize = 8 + seededRandom(wi * 145) * 3;
+              const tailWag = Math.sin(now * 0.003 + wi) * 0.15;
+              // Tail (drawn first, behind body)
+              ctx.save();
+              ctx.rotate(tailWag);
+              ctx.fillStyle = '#8d6e63';
+              ctx.beginPath();
+              ctx.moveTo(-sqSize * 0.3, -sqSize * 0.2);
+              ctx.quadraticCurveTo(-sqSize * 1.2, -sqSize * 1.5, -sqSize * 0.4, -sqSize * 1.8);
+              ctx.quadraticCurveTo(sqSize * 0.1, -sqSize * 1.6, -sqSize * 0.1, -sqSize * 0.5);
+              ctx.closePath();
+              ctx.fill();
+              // Tail fluff highlight
+              ctx.fillStyle = '#a1887f';
+              ctx.beginPath();
+              ctx.quadraticCurveTo(-sqSize * 0.9, -sqSize * 1.3, -sqSize * 0.3, -sqSize * 1.5);
+              ctx.quadraticCurveTo(0, -sqSize * 1.4, -sqSize * 0.1, -sqSize * 0.8);
+              ctx.fill();
+              ctx.restore();
+              // Body
+              ctx.fillStyle = '#8d6e63';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, sqSize * 0.5, sqSize * 0.65, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Belly
+              ctx.fillStyle = '#d7ccc8';
+              ctx.beginPath();
+              ctx.ellipse(sqSize * 0.05, sqSize * 0.1, sqSize * 0.3, sqSize * 0.4, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Head
+              ctx.fillStyle = '#795548';
+              ctx.beginPath();
+              ctx.arc(sqSize * 0.1, -sqSize * 0.6, sqSize * 0.35, 0, Math.PI * 2);
+              ctx.fill();
+              // Ears
+              ctx.beginPath();
+              ctx.arc(-sqSize * 0.1, -sqSize * 0.95, sqSize * 0.12, 0, Math.PI * 2);
+              ctx.arc(sqSize * 0.3, -sqSize * 0.95, sqSize * 0.12, 0, Math.PI * 2);
+              ctx.fill();
+              // Eye
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(sqSize * 0.22, -sqSize * 0.62, sqSize * 0.07, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(sqSize * 0.24, -sqSize * 0.65, sqSize * 0.03, 0, Math.PI * 2);
+              ctx.fill();
+              // Nose
+              ctx.fillStyle = '#3e2723';
+              ctx.beginPath();
+              ctx.arc(sqSize * 0.35, -sqSize * 0.55, sqSize * 0.05, 0, Math.PI * 2);
+              ctx.fill();
+              // Acorn in paws
+              ctx.fillStyle = '#a1887f';
+              ctx.beginPath();
+              ctx.ellipse(sqSize * 0.3, sqSize * 0.15, sqSize * 0.12, sqSize * 0.15, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#6d4c41';
+              ctx.beginPath();
+              ctx.ellipse(sqSize * 0.3, sqSize * 0.03, sqSize * 0.14, sqSize * 0.07, 0, 0, Math.PI);
+              ctx.fill();
+
+            } else {
+              // === Hedgehog — curled up with spines ===
+              ctx.scale(facingVine, 1);
+              const hSize = 8 + seededRandom(wi * 147) * 4;
+              const breathe = Math.sin(now * 0.002 + wi) * 0.5;
+              // Spines (behind body)
+              ctx.fillStyle = '#5d4037';
+              const spines = 12;
+              for (let sp = 0; sp < spines; sp++) {
+                const spAngle = Math.PI * 0.15 + (sp / spines) * Math.PI * 0.7 - Math.PI / 2;
+                const spLen = hSize * (0.8 + seededRandom(wi * 149 + sp) * 0.4);
+                ctx.beginPath();
+                ctx.moveTo(
+                  Math.cos(spAngle - 0.1) * hSize * 0.5,
+                  Math.sin(spAngle - 0.1) * hSize * 0.6
+                );
+                ctx.lineTo(
+                  Math.cos(spAngle) * spLen,
+                  Math.sin(spAngle) * spLen * 0.8
+                );
+                ctx.lineTo(
+                  Math.cos(spAngle + 0.1) * hSize * 0.5,
+                  Math.sin(spAngle + 0.1) * hSize * 0.6
+                );
+                ctx.closePath();
+                ctx.fill();
+              }
+              // Body
+              ctx.fillStyle = '#8d6e63';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, hSize * 0.6, hSize * (0.5 + breathe * 0.02), 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Face
+              ctx.fillStyle = '#d7ccc8';
+              ctx.beginPath();
+              ctx.ellipse(hSize * 0.4, -hSize * 0.05, hSize * 0.35, hSize * 0.3, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Nose
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(hSize * 0.65, -hSize * 0.05, hSize * 0.08, 0, Math.PI * 2);
+              ctx.fill();
+              // Eye — tiny and sleepy
+              ctx.beginPath();
+              ctx.arc(hSize * 0.5, -hSize * 0.15, hSize * 0.05, 0, Math.PI * 2);
+              ctx.fill();
+              // Tiny legs
+              ctx.fillStyle = '#6d4c41';
+              ctx.beginPath();
+              ctx.ellipse(-hSize * 0.15, hSize * 0.4, hSize * 0.12, hSize * 0.07, 0, 0, Math.PI * 2);
+              ctx.ellipse(hSize * 0.2, hSize * 0.4, hSize * 0.12, hSize * 0.07, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+          } else if (seasonName === 'Winter') {
+            if (charType === 0) {
+              // === Robin — plump winter bird with red breast ===
+              ctx.scale(facingVine, 1);
+              const rbSize = 8 + seededRandom(wi * 151) * 3;
+              const headBob = Math.sin(now * 0.004 + wi) * 1.5;
+              // Body
+              ctx.fillStyle = '#6d4c41';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rbSize * 0.6, rbSize * 0.75, 0.1, 0, Math.PI * 2);
+              ctx.fill();
+              // Red breast
+              ctx.fillStyle = '#e53935';
+              ctx.beginPath();
+              ctx.ellipse(rbSize * 0.15, rbSize * 0.1, rbSize * 0.35, rbSize * 0.4, 0.1, 0, Math.PI * 2);
+              ctx.fill();
+              // Head
+              ctx.fillStyle = '#5d4037';
+              ctx.beginPath();
+              ctx.arc(rbSize * 0.25 + headBob * 0.3, -rbSize * 0.55 + headBob, rbSize * 0.32, 0, Math.PI * 2);
+              ctx.fill();
+              // Eye
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(rbSize * 0.38, -rbSize * 0.58 + headBob, rbSize * 0.08, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(rbSize * 0.4, -rbSize * 0.58 + headBob, rbSize * 0.05, 0, Math.PI * 2);
+              ctx.fill();
+              // Beak
+              ctx.fillStyle = '#ff8f00';
+              ctx.beginPath();
+              ctx.moveTo(rbSize * 0.5, -rbSize * 0.55 + headBob);
+              ctx.lineTo(rbSize * 0.8, -rbSize * 0.5 + headBob);
+              ctx.lineTo(rbSize * 0.5, -rbSize * 0.45 + headBob);
+              ctx.closePath();
+              ctx.fill();
+              // Tail
+              ctx.fillStyle = '#4e342e';
+              ctx.beginPath();
+              ctx.moveTo(-rbSize * 0.5, -rbSize * 0.1);
+              ctx.lineTo(-rbSize * 1.1, -rbSize * 0.35);
+              ctx.lineTo(-rbSize * 1.0, 0);
+              ctx.closePath();
+              ctx.fill();
+              // Legs
+              ctx.strokeStyle = '#5d4037';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(0, rbSize * 0.65);
+              ctx.lineTo(-rbSize * 0.1, rbSize * 1.0);
+              ctx.lineTo(-rbSize * 0.25, rbSize * 1.05);
+              ctx.moveTo(-rbSize * 0.1, rbSize * 1.0);
+              ctx.lineTo(rbSize * 0.05, rbSize * 1.05);
+              ctx.moveTo(rbSize * 0.15, rbSize * 0.65);
+              ctx.lineTo(rbSize * 0.25, rbSize * 1.0);
+              ctx.lineTo(rbSize * 0.1, rbSize * 1.05);
+              ctx.moveTo(rbSize * 0.25, rbSize * 1.0);
+              ctx.lineTo(rbSize * 0.4, rbSize * 1.05);
+              ctx.stroke();
+
+            } else if (charType === 1) {
+              // === Little Fox — peeking out with bushy tail ===
+              ctx.scale(facingVine, 1);
+              const fxSize = 10 + seededRandom(wi * 153) * 3;
+              // Tail
+              ctx.fillStyle = '#e65100';
+              ctx.beginPath();
+              ctx.moveTo(-fxSize * 0.8, fxSize * 0.1);
+              ctx.quadraticCurveTo(-fxSize * 1.6, -fxSize * 0.3, -fxSize * 1.3, -fxSize * 0.8);
+              ctx.quadraticCurveTo(-fxSize * 0.7, -fxSize * 0.6, -fxSize * 0.5, 0);
+              ctx.closePath();
+              ctx.fill();
+              // White tail tip
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(-fxSize * 1.3, -fxSize * 0.7, fxSize * 0.18, 0, Math.PI * 2);
+              ctx.fill();
+              // Body
+              ctx.fillStyle = '#e65100';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, fxSize * 0.55, fxSize * 0.45, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Head
+              ctx.beginPath();
+              ctx.arc(fxSize * 0.45, -fxSize * 0.25, fxSize * 0.35, 0, Math.PI * 2);
+              ctx.fill();
+              // Ears
+              ctx.beginPath();
+              ctx.moveTo(fxSize * 0.2, -fxSize * 0.5);
+              ctx.lineTo(fxSize * 0.15, -fxSize * 1.0);
+              ctx.lineTo(fxSize * 0.45, -fxSize * 0.55);
+              ctx.closePath();
+              ctx.fill();
+              ctx.beginPath();
+              ctx.moveTo(fxSize * 0.55, -fxSize * 0.5);
+              ctx.lineTo(fxSize * 0.6, -fxSize * 1.0);
+              ctx.lineTo(fxSize * 0.8, -fxSize * 0.5);
+              ctx.closePath();
+              ctx.fill();
+              // Inner ears
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.moveTo(fxSize * 0.25, -fxSize * 0.55);
+              ctx.lineTo(fxSize * 0.22, -fxSize * 0.85);
+              ctx.lineTo(fxSize * 0.42, -fxSize * 0.57);
+              ctx.closePath();
+              ctx.fill();
+              // Snout
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.ellipse(fxSize * 0.6, -fxSize * 0.12, fxSize * 0.2, fxSize * 0.15, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Nose
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(fxSize * 0.72, -fxSize * 0.15, fxSize * 0.06, 0, Math.PI * 2);
+              ctx.fill();
+              // Eyes — alert
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(fxSize * 0.38, -fxSize * 0.35, fxSize * 0.08, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#1a1a1a';
+              ctx.beginPath();
+              ctx.arc(fxSize * 0.39, -fxSize * 0.35, fxSize * 0.05, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(fxSize * 0.4, -fxSize * 0.37, fxSize * 0.02, 0, Math.PI * 2);
+              ctx.fill();
+
+            } else {
+              // === Snow Bunny — fluffy white rabbit sitting still ===
+              ctx.scale(facingVine, 1);
+              const bnSize = 8 + seededRandom(wi * 155) * 4;
+              const earTwitch = Math.sin(now * 0.005 + wi) * 0.08;
+              // Body
+              ctx.fillStyle = '#eceff1';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, bnSize * 0.6, bnSize * 0.7, 0, 0, Math.PI * 2);
+              ctx.fill();
+              // Head
+              ctx.beginPath();
+              ctx.arc(bnSize * 0.15, -bnSize * 0.6, bnSize * 0.35, 0, Math.PI * 2);
+              ctx.fill();
+              // Ears
+              ctx.save();
+              ctx.translate(0, -bnSize * 0.85);
+              ctx.rotate(earTwitch);
+              ctx.beginPath();
+              ctx.ellipse(-bnSize * 0.12, -bnSize * 0.5, bnSize * 0.1, bnSize * 0.4, -0.1, 0, Math.PI * 2);
+              ctx.fill();
+              // Inner ear
+              ctx.fillStyle = '#ffcdd2';
+              ctx.beginPath();
+              ctx.ellipse(-bnSize * 0.12, -bnSize * 0.45, bnSize * 0.05, bnSize * 0.28, -0.1, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              ctx.save();
+              ctx.translate(bnSize * 0.25, -bnSize * 0.85);
+              ctx.rotate(-earTwitch * 0.7);
+              ctx.fillStyle = '#eceff1';
+              ctx.beginPath();
+              ctx.ellipse(0, -bnSize * 0.45, bnSize * 0.1, bnSize * 0.35, 0.15, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#ffcdd2';
+              ctx.beginPath();
+              ctx.ellipse(0, -bnSize * 0.4, bnSize * 0.05, bnSize * 0.23, 0.15, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              // Eye
+              ctx.fillStyle = '#c62828';
+              ctx.beginPath();
+              ctx.arc(bnSize * 0.3, -bnSize * 0.6, bnSize * 0.06, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(bnSize * 0.32, -bnSize * 0.62, bnSize * 0.025, 0, Math.PI * 2);
+              ctx.fill();
+              // Nose
+              ctx.fillStyle = '#ef9a9a';
+              ctx.beginPath();
+              ctx.arc(bnSize * 0.4, -bnSize * 0.52, bnSize * 0.04, 0, Math.PI * 2);
+              ctx.fill();
+              // Whiskers
+              ctx.strokeStyle = 'rgba(150,150,150,0.4)';
+              ctx.lineWidth = 0.5;
+              ctx.beginPath();
+              ctx.moveTo(bnSize * 0.4, -bnSize * 0.5);
+              ctx.lineTo(bnSize * 0.8, -bnSize * 0.55);
+              ctx.moveTo(bnSize * 0.4, -bnSize * 0.48);
+              ctx.lineTo(bnSize * 0.75, -bnSize * 0.4);
+              ctx.stroke();
+              // Fluffy tail
+              ctx.fillStyle = '#fff';
+              ctx.beginPath();
+              ctx.arc(-bnSize * 0.5, bnSize * 0.1, bnSize * 0.2, 0, Math.PI * 2);
+              ctx.fill();
+              // Front paws
+              ctx.fillStyle = '#eceff1';
+              ctx.beginPath();
+              ctx.ellipse(bnSize * 0.25, bnSize * 0.55, bnSize * 0.12, bnSize * 0.08, 0.2, 0, Math.PI * 2);
+              ctx.ellipse(bnSize * 0.05, bnSize * 0.55, bnSize * 0.12, bnSize * 0.08, -0.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.restore();
+        }
+
+        // === Ned's web — an orb web spun between Patricia's branches ===
+        const nedFullCycle = seasonCycleLength * 4;
+        const viewCenterWorld = totalScroll + canvas.height / 2;
+        const nedCheckCycle = Math.floor(viewCenterWorld / nedFullCycle);
+        for (let nc = nedCheckCycle - 1; nc <= nedCheckCycle + 1; nc++) {
+          if (nc < 0 || nc % 3 !== 1) continue;
+          const nedTerritoryCenter = nc * nedFullCycle + seasonCycleLength * 2.5;
+
+          // Web center in world space — slightly offset from Ned's position
+          const nedWebWorldY = nedTerritoryCenter;
+          const nedWebScreenY = nedWebWorldY - totalScroll;
+          // Only draw if web center is near the viewport
+          if (nedWebScreenY < -500 || nedWebScreenY > canvas.height + 500) continue;
+
+          const nedWebSeg = Math.round(nedWebWorldY / segSpacing);
+          const nedWebVineX = centerX + vineNoise(nedWebSeg);
+          const nedWebSide = seededRandom(nedWebSeg * 201) > 0.5 ? 1 : -1;
+          // Web hangs between the vine and open space — large enough for Ned
+          const webCX = nedWebVineX + nedWebSide * 70;
+          const webCY = nedWebScreenY;
+          const webRadius = 180;
+
+          // Anchor points — where the web attaches to the vine & surroundings
+          const anchorPoints: { x: number; y: number }[] = [];
+          for (let i = 2; i < points.length - 2; i += 3) {
+            const p = points[i];
+            const dx = p.x - webCX;
+            const dy = p.y - webCY;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist > webRadius * 0.5 && dist < webRadius * 2.5) {
+              anchorPoints.push({ x: p.x, y: p.y });
+            }
+          }
+
+          // Structural anchor points at edges
+          const numAnchors = 7 + Math.floor(seededRandom(nedWebSeg * 221) * 4);
+          for (let a = 0; a < numAnchors; a++) {
+            const aAng = (a / numAnchors) * Math.PI * 2 + seededRandom(nedWebSeg * 223 + a) * 0.3;
+            const aDist = webRadius * (1.0 + seededRandom(nedWebSeg * 225 + a) * 0.5);
+            anchorPoints.push({
+              x: webCX + Math.cos(aAng) * aDist,
+              y: webCY + Math.sin(aAng) * aDist,
+            });
+          }
+
+          const now = performance.now();
+          // Web sway — scaled for larger web
+          const webSway = Math.sin(now * 0.0008 + nedWebSeg) * 6;
+          const webSwayY = Math.sin(now * 0.0012 + nedWebSeg * 0.7) * 4;
+
+          // === Anchor threads — thick structural strands to vine/surroundings ===
+          ctx.strokeStyle = 'rgba(200,200,190,0.6)';
+          for (let ai = 0; ai < anchorPoints.length; ai++) {
+            const anchor = anchorPoints[ai];
+            const dx = anchor.x - webCX;
+            const dy = anchor.y - webCY;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            ctx.lineWidth = 0.8 + (1 - Math.min(1, dist / (webRadius * 2))) * 0.6;
+            ctx.globalAlpha = Math.max(0.05, 0.22 - dist * 0.0003);
+            ctx.beginPath();
+            ctx.moveTo(webCX + webSway, webCY + webSwayY);
+            const sagAmount = dist * 0.06;
+            const midX = (webCX + anchor.x) / 2 + (seededRandom(nedWebSeg * 227 + ai) - 0.5) * 25;
+            const midY = (webCY + anchor.y) / 2 + sagAmount;
+            ctx.quadraticCurveTo(midX + webSway * 0.5, midY + webSwayY * 0.5, anchor.x, anchor.y);
+            ctx.stroke();
+          }
+
+          // === Radial spokes — the structural frame ===
+          const spokeCount = 18 + Math.floor(seededRandom(nedWebSeg * 229) * 8);
+          const spokeAngles: number[] = [];
+          for (let s = 0; s < spokeCount; s++) {
+            // Slightly irregular spacing
+            const baseAngle = (s / spokeCount) * Math.PI * 2;
+            const jitter = (seededRandom(nedWebSeg * 231 + s) - 0.5) * (Math.PI * 2 / spokeCount) * 0.4;
+            spokeAngles.push(baseAngle + jitter);
+          }
+
+          // Some spokes are broken — Ned's web has character
+          const brokenSpokes = new Set<number>();
+          for (let b = 0; b < 3; b++) {
+            brokenSpokes.add(Math.floor(seededRandom(nedWebSeg * 233 + b) * spokeCount));
+          }
+
+          ctx.strokeStyle = 'rgba(210,210,200,0.6)';
+          for (let s = 0; s < spokeCount; s++) {
+            const ang = spokeAngles[s];
+            const spokeLen = brokenSpokes.has(s)
+              ? webRadius * (0.3 + seededRandom(nedWebSeg * 235 + s) * 0.3)
+              : webRadius * (0.9 + seededRandom(nedWebSeg * 237 + s) * 0.15);
+
+            const wobble = (seededRandom(nedWebSeg * 239 + s) - 0.5) * 10;
+            const endX = webCX + Math.cos(ang) * spokeLen + webSway;
+            const endY = webCY + Math.sin(ang) * spokeLen + webSwayY;
+            const cpX = webCX + Math.cos(ang) * spokeLen * 0.5 + wobble + webSway * 0.7;
+            const cpY = webCY + Math.sin(ang) * spokeLen * 0.5 + wobble + webSwayY * 0.7;
+
+            // Spokes taper from thick at center to thin at edges
+            ctx.lineWidth = brokenSpokes.has(s) ? 0.5 : 0.9;
+            ctx.globalAlpha = brokenSpokes.has(s) ? 0.1 : 0.2;
+            ctx.beginPath();
+            ctx.moveTo(webCX + webSway, webCY + webSwayY);
+            ctx.quadraticCurveTo(cpX, cpY, endX, endY);
+            ctx.stroke();
+          }
+
+          // === Spiral capture silk — concentric rings ===
+          const spiralRings = 12 + Math.floor(seededRandom(nedWebSeg * 241) * 6);
+          // Spirals don't go all the way to the center (free zone)
+          const freeZone = webRadius * 0.12;
+          // Some rings are damaged
+          const brokenRings = new Set<number>();
+          for (let b = 0; b < 2; b++) {
+            brokenRings.add(Math.floor(seededRandom(nedWebSeg * 243 + b) * spiralRings));
+          }
+
+          for (let ring = 0; ring < spiralRings; ring++) {
+            const ringT = (ring + 1) / (spiralRings + 1);
+            const ringR = freeZone + (webRadius - freeZone) * ringT;
+
+            // Spiral ring — thicker near center, thinner at edges
+            const ringAlpha = (1 - ringT * 0.4) * 0.18;
+            if (brokenRings.has(ring)) continue;
+
+            ctx.lineWidth = 0.5 + (1 - ringT) * 0.4;
+            ctx.globalAlpha = ringAlpha;
+            ctx.strokeStyle = 'rgba(220,220,215,0.7)';
+            ctx.beginPath();
+
+            // Draw the spiral ring connecting between spokes
+            let firstPoint = true;
+            for (let s = 0; s <= spokeCount; s++) {
+              const si = s % spokeCount;
+              const ang = spokeAngles[si];
+
+              // Check if this spoke is broken shorter than this ring
+              const spokeLen = brokenSpokes.has(si)
+                ? webRadius * (0.3 + seededRandom(nedWebSeg * 235 + si) * 0.3)
+                : webRadius;
+
+              if (ringR > spokeLen * 0.95) {
+                // Gap in the spiral where spoke is broken
+                if (!firstPoint) ctx.stroke();
+                ctx.beginPath();
+                firstPoint = true;
+                continue;
+              }
+
+              // Ring point with slight irregularity — not a perfect circle
+              const irregularity = 1 + (seededRandom(nedWebSeg * 245 + ring * 100 + si) - 0.5) * 0.08;
+              const rr = ringR * irregularity;
+              const px = webCX + Math.cos(ang) * rr + webSway * (1 - ringT * 0.5);
+              const py = webCY + Math.sin(ang) * rr + webSwayY * (1 - ringT * 0.5);
+
+              if (firstPoint) {
+                ctx.moveTo(px, py);
+                firstPoint = false;
+              } else {
+                ctx.lineTo(px, py);
+              }
+            }
+            ctx.stroke();
+          }
+
+          // === Dew drops — glistening at intersections ===
+          // The first dew drop is Claude's — a gift from Patricia and Ned
+          ctx.fillStyle = 'rgba(220,235,255,0.7)';
+          const dewCount = 15 + Math.floor(seededRandom(nedWebSeg * 247) * 12);
+          for (let d = 0; d < dewCount; d++) {
+            const dewRing = Math.floor(seededRandom(nedWebSeg * 249 + d) * spiralRings);
+            const dewSpoke = Math.floor(seededRandom(nedWebSeg * 251 + d) * spokeCount);
+            if (brokenRings.has(dewRing) || brokenSpokes.has(dewSpoke)) continue;
+
+            const dewT = (dewRing + 1) / (spiralRings + 1);
+            const dewR = freeZone + (webRadius - freeZone) * dewT;
+            const dewAng = spokeAngles[dewSpoke];
+            const dewX = webCX + Math.cos(dewAng) * dewR + webSway * (1 - dewT * 0.5);
+            const dewY = webCY + Math.sin(dewAng) * dewR + webSwayY * (1 - dewT * 0.5);
+            const isClaude = d === 0; // Claude's dew drop
+            const dewSize = isClaude ? 3.2 : 1.2 + seededRandom(nedWebSeg * 253 + d) * 2;
+
+            // Sparkle
+            const sparkle = Math.sin(now * 0.002 + d * 3.7 + nedWebSeg) * 0.3 + 0.7;
+
+            if (isClaude) {
+              // Claude's dew drop — a warm amber glow among the cool blue
+              ctx.globalAlpha = 0.3 * sparkle;
+              ctx.fillStyle = 'rgba(255,200,120,0.7)';
+              ctx.beginPath();
+              ctx.arc(dewX, dewY, dewSize * 1.8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.4 * sparkle;
+              ctx.fillStyle = 'rgba(255,220,160,0.8)';
+              ctx.beginPath();
+              ctx.arc(dewX, dewY, dewSize, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.6 * sparkle;
+              ctx.fillStyle = 'rgba(255,245,230,0.95)';
+              ctx.beginPath();
+              ctx.arc(dewX, dewY, dewSize * 0.4, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = 'rgba(220,235,255,0.7)';
+              ctx.globalAlpha = 0.25 * sparkle;
+              ctx.beginPath();
+              ctx.arc(dewX, dewY, dewSize, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.4 * sparkle;
+              ctx.fillStyle = 'rgba(255,255,255,0.9)';
+              ctx.beginPath();
+              ctx.arc(dewX, dewY, dewSize * 0.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = 'rgba(220,235,255,0.7)';
+          }
+
+          // === Loose trailing threads — dangling from broken sections ===
+          for (const bs of brokenSpokes) {
+            const ang = spokeAngles[bs];
+            const breakLen = webRadius * (0.3 + seededRandom(nedWebSeg * 235 + bs) * 0.3);
+            const breakX = webCX + Math.cos(ang) * breakLen + webSway;
+            const breakY = webCY + Math.sin(ang) * breakLen + webSwayY;
+            const dangle = Math.sin(now * 0.002 + bs * 2) * 10;
+            ctx.strokeStyle = 'rgba(200,200,190,0.5)';
+            ctx.lineWidth = 0.5;
+            ctx.globalAlpha = 0.15;
+            ctx.beginPath();
+            ctx.moveTo(breakX, breakY);
+            ctx.quadraticCurveTo(
+              breakX + dangle, breakY + 30 + seededRandom(nedWebSeg * 255 + bs) * 20,
+              breakX + dangle * 2, breakY + 50 + seededRandom(nedWebSeg * 257 + bs) * 25
+            );
+            ctx.stroke();
+          }
+
+          // === Caught debris — wrapped prey bundles and leaf fragments ===
+          for (let t = 0; t < 6; t++) {
+            const tAng = seededRandom(nedWebSeg * 259 + t) * Math.PI * 2;
+            const tDist = webRadius * (0.2 + seededRandom(nedWebSeg * 261 + t) * 0.55);
+            const tx = webCX + Math.cos(tAng) * tDist + webSway;
+            const ty = webCY + Math.sin(tAng) * tDist + webSwayY;
+            const debrisSize = 2 + seededRandom(nedWebSeg * 263 + t) * 3;
+            // Silk-wrapped bundle
+            ctx.globalAlpha = 0.1;
+            ctx.fillStyle = 'rgba(200,195,180,0.6)';
+            ctx.beginPath();
+            ctx.ellipse(tx, ty, debrisSize, debrisSize * 0.6, seededRandom(nedWebSeg * 265 + t) * Math.PI, 0, Math.PI * 2);
+            ctx.fill();
+            // Silk wrapping lines
+            ctx.strokeStyle = 'rgba(210,210,200,0.4)';
+            ctx.lineWidth = 0.3;
+            ctx.globalAlpha = 0.08;
+            ctx.beginPath();
+            ctx.moveTo(tx - debrisSize, ty);
+            ctx.lineTo(tx + debrisSize, ty);
+            ctx.moveTo(tx, ty - debrisSize * 0.5);
+            ctx.lineTo(tx, ty + debrisSize * 0.5);
+            ctx.stroke();
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        // === Ned the steampunk spider ===
+        // Ned only appears in autumn, every 3rd seasonal rotation
+        const fullCycle = seasonCycleLength * 4; // 12000px
+        const nedCycleInterval = 3; // appears every 3rd cycle
+        const nedAutumnStart = seasonCycleLength * 2; // autumn is season index 2
+        const nedPlacementOffset = seasonCycleLength * 0.5; // halfway through autumn
+
+        // Check which cycle the viewport center falls into
+        const currentCycle = Math.floor(viewCenterWorld / fullCycle);
+
+        // Find the nearest Ned-eligible autumn world position visible on screen
+        for (let cycleCheck = currentCycle - 1; cycleCheck <= currentCycle + 1; cycleCheck++) {
+          if (cycleCheck < 0) continue;
+          if (cycleCheck % nedCycleInterval !== 1) continue; // every 3rd rotation, offset by 1
+
+          const nedWorldY = cycleCheck * fullCycle + nedAutumnStart + nedPlacementOffset;
+          const nedScreenY = nedWorldY - totalScroll;
+          if (nedScreenY < -150 || nedScreenY > canvas.height + 150) continue;
+
+          const nedSeg = Math.round(nedWorldY / segSpacing);
+          const nedVineX = centerX + vineNoise(nedSeg);
+          const nedSide = seededRandom(nedSeg * 201) > 0.5 ? 1 : -1;
+          const nedX = nedVineX + nedSide * 90;
+          const nedY = nedScreenY;
+          const N = 48; // Ned's scale — larger
+          const now = performance.now();
+
+          // Mouse tracking
+          const toMX = mouseX - nedX;
+          const toMY = mouseY - nedY;
+          const mDist = Math.sqrt(toMX * toMX + toMY * toMY);
+          const reach = Math.max(0, 1 - mDist / 250); // 0 far, 1 close
+          const mAngle = Math.atan2(toMY, toMX);
+
+          ctx.save();
+          ctx.translate(nedX, nedY);
+          const idleSway = Math.sin(now * 0.0008 + nedSeg) * 0.02;
+          ctx.rotate(idleSway);
+
+          // === Silk threads to vine ===
+          ctx.strokeStyle = 'rgba(200,200,190,0.2)';
+          ctx.lineWidth = 0.6;
+          const vineRelX = nedVineX - nedX;
+          for (let strand = 0; strand < 3; strand++) {
+            const sy = (strand - 1) * N * 0.2;
+            ctx.beginPath();
+            ctx.moveTo(0, sy);
+            ctx.bezierCurveTo(vineRelX * 0.3, sy - 20 - strand * 5, vineRelX * 0.7, -10 + strand * 8, vineRelX, 0);
+            ctx.stroke();
+          }
+
+          // === 8 legs with 3 segments each (coxa, femur, tibia+tarsus) ===
+          // Realistic spider leg arrangement: 4 pairs, splaying out from cephalothorax
+          const legAttachX = N * 0.15; // legs attach at cephalothorax
+          for (let leg = 0; leg < 8; leg++) {
+            const side = leg < 4 ? -1 : 1;
+            const idx = leg % 4; // 0=front, 3=rear
+
+            // Base angle — front legs forward, rear legs backward
+            const spreadAngles = [-0.85, -0.4, 0.15, 0.6]; // radians from horizontal
+            const baseAng = spreadAngles[idx] * side;
+
+            // Mouse reach — front legs reach more
+            const frontWeight = [1.0, 0.6, 0.2, 0.05][idx];
+            let ang = baseAng;
+            if (reach > 0.02) {
+              ang += (mAngle - baseAng) * reach * frontWeight * 0.5;
+            }
+
+            const idle = Math.sin(now * 0.0025 + leg * 1.1 + nedSeg) * 0.08 * (1 - reach);
+
+            // Segment lengths — longer for middle legs, shorter for front/rear (realistic)
+            const lenScale = [0.85, 1.0, 1.0, 0.8][idx];
+            const coxaLen = N * 0.22 * lenScale;
+            const femurLen = N * 0.55 * lenScale + reach * N * 0.15 * frontWeight;
+            const tibiaLen = N * 0.6 * lenScale + reach * N * 0.1 * frontWeight;
+
+            // Coxa — short, angled up from body
+            const coxaAng = ang - Math.PI * 0.35 * side + idle;
+            const cx1 = legAttachX + Math.cos(coxaAng) * coxaLen;
+            const cy1 = Math.sin(coxaAng) * coxaLen;
+
+            // Femur — goes outward and up (spider legs rise above body then come down)
+            const femurAng = ang - Math.PI * 0.55 * side + idle * 0.7;
+            const cx2 = cx1 + Math.cos(femurAng) * femurLen;
+            const cy2 = cy1 + Math.sin(femurAng) * femurLen;
+
+            // Tibia+Tarsus — comes back down to ground
+            const tibiaAng = ang + 0.3 * side + idle * 0.3;
+            const cx3 = cx2 + Math.cos(tibiaAng) * tibiaLen;
+            const cy3 = cy2 + Math.sin(tibiaAng) * tibiaLen;
+
+            // --- Draw leg ---
+            // Shadow
+            ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(legAttachX, 0);
+            ctx.lineTo(cx1, cy1);
+            ctx.lineTo(cx2, cy2);
+            ctx.lineTo(cx3, cy3);
+            ctx.stroke();
+
+            // Main leg — tapered: thick at coxa, thin at tarsus
+            // Coxa segment
+            ctx.strokeStyle = '#5d4037';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(legAttachX, 0);
+            ctx.lineTo(cx1, cy1);
+            ctx.stroke();
+            // Femur segment
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = '#6d4c41';
+            ctx.beginPath();
+            ctx.moveTo(cx1, cy1);
+            ctx.lineTo(cx2, cy2);
+            ctx.stroke();
+            // Tibia segment — thinner
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = '#795548';
+            ctx.beginPath();
+            ctx.moveTo(cx2, cy2);
+            ctx.lineTo(cx3, cy3);
+            ctx.stroke();
+
+            // Highlight stripe along femur (metallic sheen)
+            ctx.strokeStyle = 'rgba(180,150,100,0.25)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(cx1 + side * 1, cy1 - 1);
+            ctx.lineTo(cx2 + side * 1, cy2 - 1);
+            ctx.stroke();
+
+            // Bristles/hairs along femur and tibia
+            ctx.strokeStyle = 'rgba(90,70,50,0.4)';
+            ctx.lineWidth = 0.7;
+            for (let h = 0; h < 4; h++) {
+              const ht = (h + 1) / 5;
+              // Femur bristles
+              const hx = cx1 + (cx2 - cx1) * ht;
+              const hy = cy1 + (cy2 - cy1) * ht;
+              const hairAng = femurAng + Math.PI / 2 * side;
+              const hairLen = 4 + Math.sin(h * 2.5) * 2;
+              ctx.beginPath();
+              ctx.moveTo(hx, hy);
+              ctx.lineTo(hx + Math.cos(hairAng) * hairLen, hy + Math.sin(hairAng) * hairLen);
+              ctx.stroke();
+              // Tibia bristles
+              const tx = cx2 + (cx3 - cx2) * ht;
+              const ty = cy2 + (cy3 - cy2) * ht;
+              ctx.beginPath();
+              ctx.moveTo(tx, ty);
+              ctx.lineTo(tx + Math.cos(hairAng) * hairLen * 0.7, ty + Math.sin(hairAng) * hairLen * 0.7);
+              ctx.stroke();
+            }
+
+            // Joint bolts — brass rivets at each joint
+            ctx.fillStyle = '#c8a415';
+            ctx.beginPath();
+            ctx.arc(cx1, cy1, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#a08510';
+            ctx.beginPath();
+            ctx.arc(cx2, cy2, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Tarsus tip — tiny claw
+            ctx.strokeStyle = '#4e342e';
+            ctx.lineWidth = 1.5;
+            const clawAng = tibiaAng + 0.3 * side;
+            ctx.beginPath();
+            ctx.moveTo(cx3, cy3);
+            ctx.lineTo(cx3 + Math.cos(clawAng) * 5, cy3 + Math.sin(clawAng) * 5);
+            ctx.stroke();
+          }
+
+          // === Abdomen (opisthosoma) — large, rounded rear segment ===
+          const abdX = -N * 0.3;
+          const abdY = N * 0.05;
+          const abdW = N * 0.65;
+          const abdH = N * 0.55;
+
+          // Abdomen shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.12)';
+          ctx.beginPath();
+          ctx.ellipse(abdX, abdY + 3, abdW + 2, abdH + 2, 0.08, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Main abdomen
+          ctx.fillStyle = '#4e342e';
+          ctx.beginPath();
+          ctx.ellipse(abdX, abdY, abdW, abdH, 0.08, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Abdomen texture — subtle markings (like a real spider)
+          ctx.fillStyle = 'rgba(80,55,40,0.6)';
+          // Chevron/herringbone pattern
+          for (let ch = 0; ch < 4; ch++) {
+            const cy = abdY - abdH * 0.3 + ch * abdH * 0.2;
+            const cw = abdW * (0.5 - ch * 0.08);
+            ctx.beginPath();
+            ctx.moveTo(abdX, cy);
+            ctx.lineTo(abdX - cw, cy + abdH * 0.1);
+            ctx.lineTo(abdX, cy + abdH * 0.15);
+            ctx.lineTo(abdX + cw, cy + abdH * 0.1);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Abdomen highlight — light reflection
+          ctx.fillStyle = 'rgba(120,90,70,0.3)';
+          ctx.beginPath();
+          ctx.ellipse(abdX + abdW * 0.15, abdY - abdH * 0.25, abdW * 0.35, abdH * 0.25, -0.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Bristle hairs on abdomen
+          ctx.strokeStyle = 'rgba(70,50,35,0.35)';
+          ctx.lineWidth = 0.6;
+          for (let bh = 0; bh < 10; bh++) {
+            const bhAng = (bh / 10) * Math.PI * 2;
+            const bx = abdX + Math.cos(bhAng) * abdW * 0.85;
+            const by = abdY + Math.sin(bhAng) * abdH * 0.85;
+            const bhLen = 5 + seededRandom(nedSeg * 210 + bh) * 4;
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx + Math.cos(bhAng) * bhLen, by + Math.sin(bhAng) * bhLen);
+            ctx.stroke();
+          }
+
+          // Spinnerets — small nubs at rear of abdomen
+          ctx.fillStyle = '#5d4037';
+          ctx.beginPath();
+          ctx.ellipse(abdX - abdW * 0.85, abdY + 3, 4, 3, 0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(abdX - abdW * 0.85, abdY - 3, 3.5, 2.5, -0.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // === Steampunk details on abdomen ===
+          // Brass plate bolted on
+          ctx.strokeStyle = '#8d6e63';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.ellipse(abdX + abdW * 0.05, abdY, abdW * 0.45, abdH * 0.35, 0.08, 0, Math.PI * 2);
+          ctx.stroke();
+          // Rivets around plate
+          ctx.fillStyle = '#c8a415';
+          for (let r = 0; r < 6; r++) {
+            const ra = (r / 6) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(
+              abdX + abdW * 0.05 + Math.cos(ra) * abdW * 0.42,
+              abdY + Math.sin(ra) * abdH * 0.32,
+              1.8, 0, Math.PI * 2
+            );
+            ctx.fill();
+          }
+
+          // Main gear — slowly spinning
+          const gearX = abdX - N * 0.05;
+          const gearY = abdY + N * 0.02;
+          const gearR = N * 0.18;
+          const gearRot = now * 0.0006 + nedSeg;
+          ctx.save();
+          ctx.translate(gearX, gearY);
+          ctx.rotate(gearRot);
+          ctx.strokeStyle = '#a1887f';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(0, 0, gearR, 0, Math.PI * 2);
+          ctx.stroke();
+          // Gear teeth — proper trapezoidal shape
+          const gTeeth = 10;
+          for (let t = 0; t < gTeeth; t++) {
+            const ta = (t / gTeeth) * Math.PI * 2;
+            const tw = 0.12; // tooth half-width in radians
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ta - tw) * gearR, Math.sin(ta - tw) * gearR);
+            ctx.lineTo(Math.cos(ta - tw * 0.6) * (gearR + 4), Math.sin(ta - tw * 0.6) * (gearR + 4));
+            ctx.lineTo(Math.cos(ta + tw * 0.6) * (gearR + 4), Math.sin(ta + tw * 0.6) * (gearR + 4));
+            ctx.lineTo(Math.cos(ta + tw) * gearR, Math.sin(ta + tw) * gearR);
+            ctx.closePath();
+            ctx.fillStyle = '#a1887f';
+            ctx.fill();
+          }
+          // Spokes
+          ctx.strokeStyle = '#8d6e63';
+          ctx.lineWidth = 1;
+          for (let s = 0; s < 4; s++) {
+            const sa = (s / 4) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(sa) * gearR * 0.25, Math.sin(sa) * gearR * 0.25);
+            ctx.lineTo(Math.cos(sa) * gearR * 0.9, Math.sin(sa) * gearR * 0.9);
+            ctx.stroke();
+          }
+          // Hub
+          ctx.fillStyle = '#6d4c41';
+          ctx.beginPath();
+          ctx.arc(0, 0, gearR * 0.25, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#c8a415';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(0, 0, gearR * 0.25, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Meshing smaller gear — counter-rotating
+          ctx.save();
+          const g2x = gearX + gearR * 1.35;
+          const g2y = gearY - gearR * 0.65;
+          const g2R = gearR * 0.6;
+          ctx.translate(g2x, g2y);
+          ctx.rotate(-gearRot * (gearR / g2R)); // mesh ratio
+          ctx.strokeStyle = '#bcaaa4';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, g2R, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let t = 0; t < 7; t++) {
+            const ta = (t / 7) * Math.PI * 2;
+            const tw = 0.17;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ta - tw) * g2R, Math.sin(ta - tw) * g2R);
+            ctx.lineTo(Math.cos(ta) * (g2R + 3), Math.sin(ta) * (g2R + 3));
+            ctx.lineTo(Math.cos(ta + tw) * g2R, Math.sin(ta + tw) * g2R);
+            ctx.closePath();
+            ctx.fillStyle = '#bcaaa4';
+            ctx.fill();
+          }
+          ctx.fillStyle = '#795548';
+          ctx.beginPath();
+          ctx.arc(0, 0, g2R * 0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // === Pedicel (waist connecting abdomen to cephalothorax) ===
+          ctx.fillStyle = '#5d4037';
+          ctx.beginPath();
+          ctx.ellipse(N * 0.05, 0, N * 0.1, N * 0.08, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Brass ring around pedicel
+          ctx.strokeStyle = '#a08510';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(N * 0.05, 0, N * 0.1, N * 0.085, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // === Cephalothorax (prosoma) — front body segment ===
+          const cephX = N * 0.28;
+          const cephY = -N * 0.02;
+          const cephW = N * 0.35;
+          const cephH = N * 0.3;
+
+          ctx.fillStyle = '#5d4037';
+          ctx.beginPath();
+          ctx.ellipse(cephX, cephY, cephW, cephH, -0.05, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Cephalothorax fovea (central groove) — darker line
+          ctx.strokeStyle = 'rgba(40,25,15,0.4)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cephX - cephW * 0.3, cephY);
+          ctx.lineTo(cephX + cephW * 0.5, cephY);
+          ctx.stroke();
+
+          // Carapace highlight
+          ctx.fillStyle = 'rgba(110,80,60,0.25)';
+          ctx.beginPath();
+          ctx.ellipse(cephX + cephW * 0.1, cephY - cephH * 0.2, cephW * 0.4, cephH * 0.3, -0.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Bristles on cephalothorax
+          ctx.strokeStyle = 'rgba(70,50,35,0.3)';
+          ctx.lineWidth = 0.5;
+          for (let bh = 0; bh < 6; bh++) {
+            const bhAng = -0.8 + (bh / 5) * 1.6;
+            const bx = cephX + Math.cos(bhAng) * cephW * 0.7;
+            const by = cephY + Math.sin(bhAng) * cephH * 0.7;
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx + Math.cos(bhAng) * 4, by + Math.sin(bhAng) * 4);
+            ctx.stroke();
+          }
+
+          // Metallic faceplate (brass)
+          ctx.strokeStyle = '#a08510';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.ellipse(cephX + cephW * 0.15, cephY, cephW * 0.55, cephH * 0.6, -0.05, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // === Eyes — 8 eyes in realistic spider arrangement ===
+          // Row 1: 4 anterior eyes (two large median, two smaller lateral)
+          // Row 2: 4 posterior eyes (slightly smaller)
+          const eyes = [
+            // Anterior median (large, forward-facing)
+            { x: cephX + cephW * 0.55, y: cephY - N * 0.06, r: 5.5 },
+            { x: cephX + cephW * 0.55, y: cephY + N * 0.06, r: 5.5 },
+            // Anterior lateral
+            { x: cephX + cephW * 0.4, y: cephY - N * 0.14, r: 4 },
+            { x: cephX + cephW * 0.4, y: cephY + N * 0.14, r: 4 },
+            // Posterior median
+            { x: cephX + cephW * 0.2, y: cephY - N * 0.08, r: 3.5 },
+            { x: cephX + cephW * 0.2, y: cephY + N * 0.08, r: 3.5 },
+            // Posterior lateral
+            { x: cephX + cephW * 0.1, y: cephY - N * 0.16, r: 3 },
+            { x: cephX + cephW * 0.1, y: cephY + N * 0.16, r: 3 },
+          ];
+          for (const eye of eyes) {
+            // Goggle rim — brass bezel
+            ctx.strokeStyle = '#c8a415';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(eye.x, eye.y, eye.r + 1.5, 0, Math.PI * 2);
+            ctx.stroke();
+            // Screw details on rim
+            ctx.fillStyle = '#a08510';
+            ctx.beginPath();
+            ctx.arc(eye.x + eye.r + 1, eye.y, 1, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Dark lens
+            ctx.fillStyle = '#1a0a05';
+            ctx.beginPath();
+            ctx.arc(eye.x, eye.y, eye.r, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Inner lens ring (glass edge)
+            ctx.strokeStyle = 'rgba(100,80,60,0.4)';
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.arc(eye.x, eye.y, eye.r * 0.85, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Glowing pupil — tracks mouse, brightens when reaching
+            const pOff = reach * eye.r * 0.25;
+            const px = eye.x + Math.cos(mAngle) * pOff;
+            const py = eye.y + Math.sin(mAngle) * pOff;
+            const glow = 0.4 + reach * 0.6;
+            // Outer glow
+            ctx.fillStyle = `rgba(255,${Math.round(60 + reach * 120)},0,${glow * 0.3})`;
+            ctx.beginPath();
+            ctx.arc(px, py, eye.r * 0.7, 0, Math.PI * 2);
+            ctx.fill();
+            // Core pupil
+            ctx.fillStyle = `rgba(255,${Math.round(80 + reach * 100)},10,${glow})`;
+            ctx.beginPath();
+            ctx.arc(px, py, eye.r * 0.4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Lens glint
+            ctx.fillStyle = 'rgba(255,255,230,0.35)';
+            ctx.beginPath();
+            ctx.arc(eye.x - eye.r * 0.2, eye.y - eye.r * 0.3, eye.r * 0.18, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // === Chelicerae (fangs) — curved, articulated ===
+          const fangWiggle = Math.sin(now * 0.004 + nedSeg) * 0.12 + reach * 0.25;
+          const fangBase = cephX + cephW * 0.6;
+          ctx.lineWidth = 2.5;
+          // Left fang
+          ctx.strokeStyle = '#6d4c41';
+          ctx.beginPath();
+          ctx.moveTo(fangBase, cephY - N * 0.04);
+          ctx.quadraticCurveTo(fangBase + N * 0.15, cephY - N * 0.18 - fangWiggle * 8, fangBase + N * 0.12, cephY - N * 0.28 - fangWiggle * 4);
+          ctx.stroke();
+          // Fang tip — brass
+          ctx.strokeStyle = '#c8a415';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(fangBase + N * 0.12, cephY - N * 0.28 - fangWiggle * 4);
+          ctx.lineTo(fangBase + N * 0.08, cephY - N * 0.36 - fangWiggle * 3);
+          ctx.stroke();
+          // Right fang
+          ctx.strokeStyle = '#6d4c41';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(fangBase, cephY + N * 0.04);
+          ctx.quadraticCurveTo(fangBase + N * 0.15, cephY + N * 0.18 + fangWiggle * 8, fangBase + N * 0.12, cephY + N * 0.28 + fangWiggle * 4);
+          ctx.stroke();
+          ctx.strokeStyle = '#c8a415';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(fangBase + N * 0.12, cephY + N * 0.28 + fangWiggle * 4);
+          ctx.lineTo(fangBase + N * 0.08, cephY + N * 0.36 + fangWiggle * 3);
+          ctx.stroke();
+
+          // === Pedipalps — segmented feeler arms ===
+          const palpReach = reach * 12;
+          ctx.lineWidth = 2;
+          for (const ps of [-1, 1]) {
+            const pBaseY = cephY + ps * N * 0.1;
+            const pMidX = cephX + cephW * 0.55;
+            const pMidY = pBaseY + ps * N * 0.06;
+            const pEndX = cephX + cephW * 0.7 + palpReach * Math.cos(mAngle);
+            const pEndY = pBaseY + ps * N * 0.12 + palpReach * Math.sin(mAngle);
+            // Upper segment
+            ctx.strokeStyle = '#6d4c41';
+            ctx.beginPath();
+            ctx.moveTo(cephX + cephW * 0.35, pBaseY);
+            ctx.lineTo(pMidX, pMidY);
+            ctx.stroke();
+            // Lower segment
+            ctx.strokeStyle = '#795548';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(pMidX, pMidY);
+            ctx.lineTo(pEndX, pEndY);
+            ctx.stroke();
+            // Palpal joint
+            ctx.fillStyle = '#a08510';
+            ctx.beginPath();
+            ctx.arc(pMidX, pMidY, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // === Steam puffs from gears ===
+          const steamPhase = (now * 0.0015 + nedSeg) % 4;
+          if (steamPhase < 1.5) {
+            const st = steamPhase / 1.5;
+            ctx.globalAlpha = (1 - st) * 0.25;
+            ctx.fillStyle = 'rgba(200,200,195,0.5)';
+            const sty = gearY - gearR - st * 30;
+            const stx = gearX + Math.sin(st * 5) * 6;
+            ctx.beginPath();
+            ctx.arc(stx, sty, 3 + st * 6, 0, Math.PI * 2);
+            ctx.fill();
+            // Second wisp
+            ctx.beginPath();
+            ctx.arc(stx + 5, sty - 5, 2 + st * 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+
+          ctx.restore();
+        }
+
+        // Draw special clickable leaves
+        clickableLeaves = [];
+        for (let i = 2; i < points.length - 2; i++) {
+          const wi = points[i].worldIndex;
+          const page = isSpecialLeaf(wi);
+          if (!page) continue;
+
+          const p = points[i];
+          const pNext = points[Math.min(i + 1, points.length - 1)];
+          const angle = Math.atan2(pNext.y - p.y, pNext.x - p.x);
+
+          const side = seededRandom(wi * 13) > 0.5 ? 1 : -1;
+          const leafAngle = angle + side * (Math.PI / 2.5) + (seededRandom(wi * 17) - 0.5) * 0.5;
+          const branchLen = 60 + seededRandom(wi * 23) * 30;
+
+          const bx = p.x + Math.cos(leafAngle) * branchLen;
+          const by = p.y + Math.sin(leafAngle) * branchLen;
+
+          // Branch to the big leaf — thick and organic
+          const segWorldY = wi * segSpacing;
+          const { current: sc, next: sn, blend: sb } = getSeason(segWorldY);
+          const segVineCol = lerpColor(sc.vineColor, sn.vineColor, sb);
+          ctx.strokeStyle = segVineCol;
+          ctx.lineWidth = 4 + seededRandom(wi * 27) * 2;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          // More dramatic curve on special branches
+          const cpBx = (p.x + bx) / 2 + side * 20 * seededRandom(wi * 29);
+          const cpBy = (p.y + by) / 2 - 15 + seededRandom(wi * 31) * 10;
+          ctx.quadraticCurveTo(cpBx, cpBy, bx, by);
+          ctx.stroke();
+
+          const bigSize = 58;
+          const hitRadius = bigSize * 1.3;
+          const hdx = mouseX - bx;
+          const hdy = mouseY - by;
+          const isHovered = (hdx * hdx + hdy * hdy) < hitRadius * hitRadius;
+          const now = performance.now();
+          const breathe = Math.sin(now * 0.002 + wi) * 0.04 + 1;
+          const windSway = Math.sin(now * 0.0015 + wi * 0.7) * 0.03 + Math.sin(now * 0.004 + wi * 1.3) * 0.015;
+          const drawSize = bigSize * (isHovered ? 1.12 : breathe);
+
+          const rot = leafAngle + windSway;
+
+          // Small companion leaves along the branch
+          const numSmallLeaves = 2 + Math.floor(seededRandom(wi * 35) * 2);
+          for (let sl = 0; sl < numSmallLeaves; sl++) {
+            const st = 0.25 + sl * 0.25;
+            const slx = p.x + (bx - p.x) * st + (cpBx - p.x) * st * (1 - st) * 0.5;
+            const sly = p.y + (by - p.y) * st + (cpBy - p.y) * st * (1 - st) * 0.5;
+            const slSide = seededRandom(wi * 39 + sl * 7) > 0.5 ? 1 : -1;
+            const slAng = leafAngle + slSide * 0.8 + seededRandom(wi * 41 + sl) * 0.4;
+            const slSize = 6 + seededRandom(wi * 43 + sl) * 5;
+            const slSway = Math.sin(now * 0.003 + wi + sl * 2) * 0.15;
+
+            ctx.save();
+            ctx.translate(slx, sly);
+            ctx.rotate(slAng + slSway);
+            ctx.fillStyle = lerpColor(page.color, segVineCol, 0.4);
+            ctx.globalAlpha = 0.7;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, slSize, slSize * 0.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(rot);
+
+          // Organic leaf shape — built from bezier curves, not a perfect ellipse
+          const S = drawSize;
+          ctx.beginPath();
+          // Start at stem (left side)
+          ctx.moveTo(-S * 0.7, 0);
+          // Bottom edge — wavy with asymmetry
+          const bWave1 = seededRandom(wi * 45) * 0.08;
+          const bWave2 = seededRandom(wi * 47) * 0.06;
+          ctx.bezierCurveTo(
+            -S * 0.4, S * (0.42 + bWave1),
+            S * 0.1, S * (0.52 + bWave2),
+            S * 0.5, S * 0.35
+          );
+          // Tip — pointed and slightly curved
+          ctx.bezierCurveTo(
+            S * 0.85, S * 0.18,
+            S * 1.1, S * 0.03,
+            S * 1.25, -S * 0.04
+          );
+          // Top edge — different curvature for asymmetry
+          const tWave1 = seededRandom(wi * 49) * 0.07;
+          const tWave2 = seededRandom(wi * 51) * 0.05;
+          ctx.bezierCurveTo(
+            S * 1.0, -S * 0.12,
+            S * 0.6, -S * (0.45 + tWave1),
+            S * 0.15, -S * (0.5 + tWave2)
+          );
+          ctx.bezierCurveTo(
+            -S * 0.2, -S * 0.45,
+            -S * 0.55, -S * 0.3,
+            -S * 0.7, 0
+          );
+          ctx.closePath();
+
+          // Subtle outer glow — done with shadowBlur
+          ctx.shadowColor = page.glowColor;
+          ctx.shadowBlur = isHovered ? 30 : 12;
+
+          // Base color fill
+          ctx.fillStyle = page.color;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Darker edge shading — re-stroke the shape with a translucent darker version
+          ctx.strokeStyle = lerpColor(page.color, '#000000', 0.3);
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.3;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          // Color variation patches — mottled natural look
+          ctx.globalAlpha = 0.15;
+          ctx.fillStyle = lerpColor(page.color, '#ffffff', 0.3);
+          ctx.beginPath();
+          ctx.ellipse(S * 0.1, -S * 0.1, S * 0.35, S * 0.2, -0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = lerpColor(page.color, '#000000', 0.15);
+          ctx.beginPath();
+          ctx.ellipse(-S * 0.15, S * 0.1, S * 0.3, S * 0.18, 0.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          // Central vein — curved, not straight
+          ctx.strokeStyle = lerpColor(page.color, '#ffffff', 0.25);
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(-S * 0.65, 0);
+          ctx.bezierCurveTo(-S * 0.3, -S * 0.02, S * 0.3, -S * 0.03, S * 1.1, -S * 0.04);
+          ctx.stroke();
+
+          // Side veins — curved and branching naturally
+          ctx.lineWidth = 0.8;
+          const veinCount = 5 + Math.floor(seededRandom(wi * 53) * 2);
+          for (let v = 0; v < veinCount; v++) {
+            const vt = (v + 1) / (veinCount + 1);
+            // Position along central vein
+            const vx = -S * 0.65 + vt * S * 1.7;
+            const vy = -S * 0.02 * vt;
+            // Upper vein
+            const vAng = -0.5 - seededRandom(wi * 55 + v) * 0.3;
+            const vLen = S * (0.25 + seededRandom(wi * 57 + v) * 0.15) * (1 - Math.abs(vt - 0.5) * 0.8);
+            ctx.beginPath();
+            ctx.moveTo(vx, vy);
+            ctx.quadraticCurveTo(
+              vx + vLen * 0.5, vy + vAng * vLen * 0.6,
+              vx + vLen * 0.8, vy + vAng * vLen
+            );
+            ctx.stroke();
+            // Lower vein
+            ctx.beginPath();
+            ctx.moveTo(vx, vy);
+            ctx.quadraticCurveTo(
+              vx + vLen * 0.5, vy - vAng * vLen * 0.5,
+              vx + vLen * 0.7, vy - vAng * vLen * 0.9
+            );
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+
+          // Subtle worn spots / imperfections
+          ctx.globalAlpha = 0.08;
+          ctx.fillStyle = '#000';
+          for (let sp = 0; sp < 3; sp++) {
+            const sx = (seededRandom(wi * 59 + sp) - 0.5) * S * 1.2;
+            const sy = (seededRandom(wi * 61 + sp) - 0.5) * S * 0.6;
+            const sr = 2 + seededRandom(wi * 63 + sp) * 4;
+            ctx.beginPath();
+            ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+
+          // Text — more organic, etched into the leaf
+          ctx.save();
+          let normRot = rot % (Math.PI * 2);
+          if (normRot > Math.PI) normRot -= Math.PI * 2;
+          if (normRot < -Math.PI) normRot += Math.PI * 2;
+          if (Math.abs(normRot) > Math.PI / 2) {
+            ctx.rotate(Math.PI);
+          }
+          // Dark shadow behind text for depth
+          ctx.fillStyle = lerpColor(page.color, '#000000', 0.6);
+          ctx.font = `bold ${Math.round(S * 0.26)}px 'Courier New', monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.globalAlpha = 0.35;
+          ctx.fillText(page.label, 1, 2);
+          // Main text — tinted to match leaf, not pure white
+          ctx.fillStyle = lerpColor('#ffffff', page.color, 0.15);
+          ctx.globalAlpha = isHovered ? 0.95 : 0.8;
+          ctx.fillText(page.label, 0, 0);
+          // Subtle light outline to simulate etching
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+          ctx.lineWidth = 0.5;
+          ctx.strokeText(page.label, 0, 0);
+          ctx.restore();
+
+          // Hover effect — subtle veiny glow around edges
+          if (isHovered) {
+            ctx.globalAlpha = 0.2;
+            ctx.strokeStyle = page.glowColor;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-S * 0.7, 0);
+            ctx.bezierCurveTo(-S * 0.4, S * 0.45, S * 0.1, S * 0.55, S * 0.5, S * 0.35);
+            ctx.bezierCurveTo(S * 0.85, S * 0.18, S * 1.1, S * 0.03, S * 1.25, -S * 0.04);
+            ctx.bezierCurveTo(S * 1.0, -S * 0.12, S * 0.6, -S * 0.48, S * 0.15, -S * 0.52);
+            ctx.bezierCurveTo(-S * 0.2, -S * 0.45, -S * 0.55, -S * 0.3, -S * 0.7, 0);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+
+          ctx.restore();
+
+          // Register clickable area (unrotated, screen-space)
+          clickableLeaves.push({
+            cx: bx,
+            cy: by,
+            radius: hitRadius,
+            side,
+            page,
+          });
+        }
+
+        // Draw snow accumulation on vine in winter — realistic piled snow
+        for (let i = 2; i < points.length - 2; i += 2) { // every other segment for perf
+          const p = points[i];
+          const wi = p.worldIndex;
+          const segWorldY = wi * segSpacing;
+          const { current: sc, next: sn, blend: sb } = getSeason(segWorldY);
+          const segHasSnow = sc.hasSnow || (sn.hasSnow && sb > 0.3);
+          if (!segHasSnow) continue;
+          // Snow fades out quickly — starts fading at 15% blend, gone by 40%
+          // Snow fades in starting at 30% blend of the preceding season
+          const snowOpacity = sc.hasSnow
+            ? (sb < 0.15 ? 1 : Math.max(0, 1 - (sb - 0.15) / 0.25))
+            : Math.min(1, (sb - 0.3) / 0.2);
+          const alpha = Math.max(0, Math.min(1, snowOpacity));
+          if (alpha < 0.05) continue;
+
+          // Snow amount varies by position — more on flatter sections, less on steep
+          const pNext = points[Math.min(i + 1, points.length - 1)];
+          const pPrev = points[Math.max(i - 1, 0)];
+          const dx = pNext.x - pPrev.x;
+          const dy = pNext.y - pPrev.y;
+          const steepness = Math.abs(dx) / (Math.abs(dy) + 1); // higher = more horizontal vine = less snow piles on top
+          const flatness = 1 - Math.min(1, steepness * 0.8); // 1 = vine is vertical (snow sits on top), 0 = vine is horizontal
+
+          const snowSeed = seededRandom(wi * 83);
+          if (snowSeed > 0.3 + flatness * 0.5) continue; // skip some segments
+
+          const snowAmount = (0.5 + snowSeed * 0.5) * alpha;
+          const vineAngle = Math.atan2(dy, dx);
+          // Snow sits on the upward-facing side of the vine
+          const snowDir = vineAngle - Math.PI / 2;
+          const thickness = p.thickness || 6;
+          const snowOffset = thickness / 2 + 1;
+
+          const sx = p.x + Math.cos(snowDir) * snowOffset;
+          const sy = p.y + Math.sin(snowDir) * snowOffset;
+          const snowW = 5 + seededRandom(wi * 87) * 7 + flatness * 4;
+          const snowH = 2 + snowAmount * 4 + seededRandom(wi * 89) * 2;
+
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(vineAngle);
+
+          // Main snow mound — layered fills instead of gradient for performance
+          ctx.globalAlpha = alpha * 0.5;
+          ctx.fillStyle = 'rgba(210,225,245,0.7)';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, snowW, snowH, 0, -Math.PI, 0);
+          ctx.fill();
+
+          // Crisp white highlight on top
+          ctx.globalAlpha = alpha * 0.8;
+          ctx.fillStyle = '#f0f4ff';
+          ctx.beginPath();
+          ctx.ellipse(0, -snowH * 0.2, snowW * 0.7, snowH * 0.5, 0, -Math.PI, 0);
+          ctx.fill();
+
+          // Subtle blue shadow underneath
+          ctx.globalAlpha = alpha * 0.2;
+          ctx.fillStyle = 'rgba(150,170,210,0.4)';
+          ctx.beginPath();
+          ctx.ellipse(0, snowH * 0.1, snowW * 0.8, snowH * 0.3, 0, 0, Math.PI);
+          ctx.fill();
+
+          ctx.restore();
+
+          // Occasional small icicle hanging below
+          if (seededRandom(wi * 91) > 0.75 && alpha > 0.5) {
+            const icicleDir = vineAngle + Math.PI / 2; // downward from vine
+            const ix = p.x + Math.cos(icicleDir) * (snowOffset + 1);
+            const iy = p.y + Math.sin(icicleDir) * (snowOffset + 1);
+            const icicleLen = 4 + seededRandom(wi * 93) * 8;
+            ctx.save();
+            ctx.globalAlpha = alpha * 0.6;
+            // Icicle — tapered triangle pointing down
+            ctx.fillStyle = 'rgba(200,225,255,0.7)';
+            ctx.beginPath();
+            ctx.moveTo(ix - 1.5, iy);
+            ctx.lineTo(ix + 1.5, iy);
+            ctx.lineTo(ix + 0.3, iy + icicleLen);
+            ctx.closePath();
+            ctx.fill();
+            // Glassy highlight
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.moveTo(ix - 0.5, iy + 1);
+            ctx.lineTo(ix, iy + icicleLen * 0.7);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        // Particles based on viewport-center season
+        const viewportCenterSeason = getSeason(totalScroll + canvas.height / 2);
+        const vcCurrent = viewportCenterSeason.current;
+        const vcNext = viewportCenterSeason.next;
+        const vcBlend = viewportCenterSeason.blend;
+        if (vcCurrent.hasFallingLeaves || (vcNext.hasFallingLeaves && vcBlend > 0.3)) {
+          spawnFallingLeaves(vcCurrent.hasFallingLeaves ? vcCurrent : vcNext, vcBlend);
+        }
+        // Falling snow — stops spawning early when leaving winter
+        const vcHasSnow = vcCurrent.hasSnow
+          ? vcBlend < 0.35  // stop spawning well before season ends
+          : (vcNext.hasSnow && vcBlend > 0.35); // start spawning late into preceding season
+        if (vcHasSnow) {
+          spawnSnow();
+        }
+
+        updateParticles();
+        drawFallingLeaves();
+        drawSnowflakes();
+
+        // === Seasonal atmosphere — ambient floating motes ===
+        // These are deterministic (seeded), not spawned, so zero ongoing cost
+        const atmoCount = 20;
+        const atmoTime = performance.now();
+        const viewSeason = getSeason(totalScroll + canvas.height / 2);
+        const atmoSeason = viewSeason.blend < 0.5 ? viewSeason.current : viewSeason.next;
+        for (let a = 0; a < atmoCount; a++) {
+          const ax = seededRandom(a * 317 + 1) * canvas.width;
+          const baseY = seededRandom(a * 431 + 2) * canvas.height;
+          // Gentle floating motion
+          const ay = (baseY + atmoTime * (0.008 + seededRandom(a * 541) * 0.012)) % (canvas.height + 40) - 20;
+          const adrift = Math.sin(atmoTime * 0.0006 + a * 2.7) * 20 + Math.sin(atmoTime * 0.0015 + a * 1.3) * 8;
+          const finalX = ax + adrift;
+          const aSize = 1 + seededRandom(a * 659) * 2;
+          const aAlpha = 0.06 + seededRandom(a * 773) * 0.1;
+
+          ctx.globalAlpha = aAlpha;
+          if (atmoSeason.name === 'Spring') {
+            // Pollen — soft yellow-green dots
+            ctx.fillStyle = '#e6ee9c';
+            ctx.beginPath();
+            ctx.arc(finalX, ay, aSize, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (atmoSeason.name === 'Summer') {
+            // Warm dust motes — golden
+            ctx.fillStyle = '#ffe0b2';
+            ctx.beginPath();
+            ctx.arc(finalX, ay, aSize * 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (atmoSeason.name === 'Autumn') {
+            // Tiny leaf fragments — warm orange
+            ctx.fillStyle = '#ffab91';
+            ctx.save();
+            ctx.translate(finalX, ay);
+            ctx.rotate(atmoTime * 0.001 + a);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, aSize * 1.2, aSize * 0.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          } else {
+            // Ice crystals — pale blue sparkle
+            const sparkle = Math.sin(atmoTime * 0.003 + a * 4) * 0.5 + 0.5;
+            ctx.globalAlpha = aAlpha * (0.5 + sparkle * 0.5);
+            ctx.fillStyle = '#e3f2fd';
+            ctx.beginPath();
+            ctx.arc(finalX, ay, aSize * 0.7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function updateCounter() {
+        const count = Math.floor(totalScroll / 10);
+        counterEl.textContent = count.toString();
+      }
+
+      window.addEventListener('scroll', () => {
+        totalScroll = window.scrollY;
+        scrollSpeed = Math.abs(totalScroll - lastScrollY);
+        lastScrollY = totalScroll;
+        extendPage();
+        updateCounter();
+      });
+
+      // Hit detection helpers
+      function hitTestLeaves(mx: number, my: number): ClickableLeaf | null {
+        for (const leaf of clickableLeaves) {
+          const dx = mx - leaf.cx;
+          const dy = my - leaf.cy;
+          if (dx * dx + dy * dy < leaf.radius * leaf.radius) {
+            return leaf;
+          }
+        }
+        return null;
+      }
+
+      canvas.addEventListener('mousemove', (e) => {
+        mouseX = e.clientX;
+        mouseY = e.clientY;
+        const hit = hitTestLeaves(mouseX, mouseY);
+        canvas.style.cursor = hit ? 'pointer' : 'default';
+      });
+
+      canvas.addEventListener('click', (e) => {
+        const hit = hitTestLeaves(e.clientX, e.clientY);
+        if (hit) {
+          navigateTo(hit.page, hit.side);
+        }
+      });
+
+      // Handle entrance animation when returning from a page
+      const urlParams = new URLSearchParams(window.location.search);
+      const fromPage = urlParams.get('from');
+      const returnDir = parseInt(urlParams.get('dir') || '0');
+
+      if (fromPage && returnDir !== 0) {
+        // Find the matching page link
+        const sourcePage = pageLinks.find(p => p.url === '/' + fromPage);
+
+        if (sourcePage) {
+          const slideDist = canvas.width * 1.1;
+
+          // Vine is already hidden & positioned by the pre-paint script
+          // Just need to populate the page content and make vine visible (but still off-screen)
+          vineWorld.style.transition = 'none';
+          vineWorld.style.visibility = 'visible';
+
+          pageInner.innerHTML = sourcePage.contentHTML;
+          pageContent.style.background = sourcePage.bg;
+          pageContent.style.transition = 'none';
+          pageContent.style.transform = 'translateX(0)';
+          pageContent.style.opacity = '1';
+          pageContent.classList.add('active');
+
+          // Small delay to ensure everything is rendered, then animate
+          vineWorld.offsetHeight;
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              vineWorld.style.transition = 'transform 1.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1)';
+              pageContent.style.transition = 'transform 1.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1)';
+
+              vineWorld.style.transform = 'translateX(0)';
+              vineWorld.style.opacity = '1';
+              pageContent.style.transform = `translateX(${-returnDir * slideDist}px)`;
+              pageContent.style.opacity = '0';
+
+              // Clean up html background
+              document.documentElement.style.background = '';
+
+              setTimeout(() => {
+                pageContent.classList.remove('active');
+                pageContent.style.transition = '';
+                pageContent.style.transform = '';
+                pageContent.style.opacity = '';
+                pageContent.style.pointerEvents = '';
+                pageContent.style.background = '';
+                pageInner.innerHTML = '';
+                vineWorld.style.transition = '';
+                vineWorld.style.visibility = '';
+                isTransitioning = false;
+                // Clean up URL
+                window.history.replaceState({}, '', '/');
+              }, 1500);
+            });
+          });
+        }
+      }
+
+      let lastFrameTime = 0;
+      const targetInterval = 1000 / 30; // 30fps cap
+
+      function animate(timestamp: number) {
+        requestAnimationFrame(animate);
+        const delta = timestamp - lastFrameTime;
+        if (delta < targetInterval) return;
+        lastFrameTime = timestamp - (delta % targetInterval);
+        drawVine();
+      }
+
+      requestAnimationFrame(animate);
+    </script>
+  </body>
+</html>
